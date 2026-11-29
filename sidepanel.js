@@ -165,6 +165,7 @@ function sectionLabel(text, number) {
 function groupHeader(group, matchingCount, totalCount) {
   const head = node('button', 'group-header' + (group.collapsed ? ' is-collapsed' : ''));
   head.type = 'button';
+  head.dataset.groupId = String(group.id);
   head.setAttribute('aria-expanded', String(!group.collapsed));
   head.title = _t('groupToggleHint');
   head.append(node('span', 'chevron', '▾'));
@@ -307,9 +308,47 @@ function appendTabRows(container, tabs) {
     }
   }
 }
+// 一覧を作り直すと、フォーカスしていたボタンも一緒に捨てられて body へ落ちる。
+// 作り直す前に、どの行（タブ）の何番目のボタンか・どのグループ見出しかを覚えておき、作り直したあとで戻す
+function rememberFocus() {
+  const focused = document.activeElement;
+  if (!focused || focused === list || !list.contains(focused)) return null;
+  const items = Array.from(list.children);
+  const at = items.findIndex(item => item.contains(focused));
+  if (at < 0) return null;
+  const item = items[at];
+  if (item.dataset.groupId) return { groupId: item.dataset.groupId };
+  if (!item.dataset.tabId) return null;
+  const ids = (part) => part.map(n => n.dataset.tabId).filter(Boolean);
+  return {
+    tabId: item.dataset.tabId,
+    slot: Math.max(0, Array.from(item.querySelectorAll('button')).indexOf(focused)),
+    // 行が消えたとき（× で閉じたとき）は、元の並びで次の行、無ければ前の行へ移す
+    fallback: [...ids(items.slice(at + 1)), ...ids(items.slice(0, at)).reverse()]
+  };
+}
+function restoreFocus(saved) {
+  if (!saved) return;
+  const items = Array.from(list.children);
+  let target = null;
+  if (saved.groupId) {
+    target = items.find(n => n.dataset.groupId === saved.groupId) || null;
+  } else {
+    for (const id of [saved.tabId, ...saved.fallback]) {
+      const row = items.find(n => n.dataset.tabId === id);
+      if (!row) continue;
+      const buttons = row.querySelectorAll('button');
+      target = buttons[Math.min(saved.slot, buttons.length - 1)] || null;
+      break;
+    }
+  }
+  // 一覧の位置は scrollIntoView に任せ、フォーカスを戻すだけで動かさない
+  (target || search).focus({ preventScroll: true });
+}
 function render() {
   if (interacting()) { state.renderDeferred = true; return; }
   state.renderDeferred = false;
+  const focus = rememberFocus();
   // メニューは、対象のタブが無くなったときだけ閉じる（ほかのタブの表示が変わっただけでは閉じない）。
   if (!menu.hidden && typeof state.menuTabId === 'number' && !state.tabs.some(t => t.id === state.menuTabId)) closeMenu();
   const filter = search.value.trim().toLocaleLowerCase();
@@ -320,6 +359,7 @@ function render() {
   if (matches.length === 0) {
     out.append(node('div', 'empty-state', filter ? _t('noMatchingTabsHint') : _t('noTabsHint')));
     list.replaceChildren(out);
+    restoreFocus(focus);
     return;
   }
   const pinned = state.tabs.filter(t => t.pinned && matching(t));
@@ -350,6 +390,7 @@ function render() {
     if (!group.collapsed || filter) appendTabRows(out, filtered);
   }
   list.replaceChildren(out);
+  restoreFocus(focus);
   // 表示中のタブが替わったときだけ、その行が見える位置まで一覧を動かす。
   const activeId = state.tabs.find(t => t.active)?.id ?? null;
   if (activeId !== state.lastActiveId) {
