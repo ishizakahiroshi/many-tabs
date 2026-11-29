@@ -495,10 +495,18 @@
 
   // メニュー表示中・検索語の入力中・ドラッグ中は、カーソルが外れても
   // レールを展開したままにする（操作中に 44px へ畳まれると行き先を失うため）。
+  // 展開した直後のクリックは行の切替・× に通さない。ページがレールを見えなくしたうえで
+  // 囮を置くと、展開と同時に押されたクリックが見えない × に届くため
+  const OPEN_CLICK_GUARD_MS = 400;
+  let openedAt = -Infinity;
+  function justOpened() {
+    return performance.now() - openedAt < OPEN_CLICK_GUARD_MS;
+  }
   function syncOpen() {
     const open = state.pointerNear || state.filter !== '' || !menu.hidden || Number.isInteger(state.draggedTabId);
     // 展開中は行内の × を使うので、畳み帯専用のタイトルカードは畳む
     if (open) { hideTip(); ensureSearchFrame(); }
+    if (open && !rail.classList.contains('is-open')) openedAt = performance.now();
     rail.classList.toggle('is-open', open);
     notch.title = open ? _t('railClose') : _t('railOpen');
   }
@@ -753,7 +761,10 @@
     state.span = (a === 0 && b === 1) ? null : { a, b };
     applySpan();
   }
+  // ドラッグ・展開は利用者の実操作だけで動かす。ページは document へ合成イベント
+  // （isTrusted=false）を投げられるので、それで帯を動かしたり開いたりさせない
   function dockMove(event) {
+    if (!event.isTrusted) return;
     if (dockStart) {
       const dx = event.clientX - dockStart.x;
       const dy = event.clientY - dockStart.y;
@@ -787,6 +798,7 @@
     setFree({ x: Math.max(0, Math.min(x, 1)), y: Math.max(0, Math.min(y, 1)), o });
   }
   function dockEnd(event) {
+    if (!event.isTrusted) return;
     dockDragging = false;
     const engaged = !dockStart; // 6px の閾値を超えて実際にドラッグしたか
     dockMove(event);
@@ -820,7 +832,7 @@
     document.addEventListener('pointercancel', dockEnd, true);
   }
   grip.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     startDockDrag(event);
   });
@@ -829,7 +841,7 @@
   let spanDrag = null;
   function capDown(kind) {
     return (event) => {
-      if (event.button !== 0) return;
+      if (!event.isTrusted || event.button !== 0) return;
       // ▶ free: 浮いている帯の端ツマミは範囲ではなく「帯の長さ」の調整になる
       if (state.free) { freeCapDown(kind, event); return; }
       event.preventDefault();
@@ -843,7 +855,7 @@
     };
   }
   function spanMove(event) {
-    if (!spanDrag) return;
+    if (!event.isTrusted || !spanDrag) return;
     const pos = Math.max(0, Math.min(axisPos(event) / axisMax(), 1));
     const min = spanMin();
     if (spanDrag.kind === 'a') {
@@ -854,8 +866,8 @@
       moveSpanTo(pos);
     }
   }
-  function spanEnd() {
-    if (!spanDrag) return;
+  function spanEnd(event) {
+    if (!event.isTrusted || !spanDrag) return;
     spanDrag = null;
     rail.classList.remove('is-span-drag');
     document.removeEventListener('pointermove', spanMove, true);
@@ -885,7 +897,7 @@
     document.addEventListener('pointercancel', freeResizeEnd, true);
   }
   function freeResize(event) {
-    if (!freeDrag || !state.free) return;
+    if (!event.isTrusted || !freeDrag || !state.free) return;
     const axis = freeDrag.h ? window.innerWidth : window.innerHeight;
     const pos = freeDrag.h ? event.clientX : event.clientY;
     const size = Math.max(FREE_MIN_PX, Math.min(Math.abs(pos - freeDrag.fixed), axis * FREE_MAX));
@@ -894,8 +906,8 @@
     if (freeDrag.h) f.x = center / axis; else f.y = center / axis;
     setFree(f);
   }
-  function freeResizeEnd() {
-    if (!freeDrag) return;
+  function freeResizeEnd(event) {
+    if (!event.isTrusted || !freeDrag) return;
     freeDrag = null;
     rail.classList.remove('is-span-drag');
     document.removeEventListener('pointermove', freeResize, true);
@@ -914,6 +926,7 @@
   capB.addEventListener('pointerdown', capDown('b'));
   // ▶ free: 浮いている帯では中央ツマミが移動ハンドルになる（端のゾーンへ落とせば吸着）
   capM.addEventListener('pointerdown', (event) => {
+    if (!event.isTrusted) return;
     if (state.free) {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -928,6 +941,8 @@
   capM.addEventListener('dblclick', capReset);
 
   document.addEventListener('mousemove', (event) => {
+    // ページの合成 mousemove（isTrusted=false）では開かない・開いたままにしない
+    if (!event.isTrusted) return;
     // ▶ spanDrag・freeDrag（浮き帯の長さ変更）中も開いたままにする
     if (dockDragging || spanDrag || freeDrag) { clearTimeout(closeTimer); hideTip(); return; }
     // ▶ free: 浮いている帯の近接判定は画面端ではなく帯の矩形で行う
@@ -1157,7 +1172,10 @@
       main.appendChild(dot);
     }
     main.appendChild(el('span', 'title', tab.title || (tab.url ? _t('loading') : _t('newTab'))));
-    main.addEventListener('click', () => send({ type: 'rail-activate', tabId: tab.id }));
+    main.addEventListener('click', () => {
+      if (justOpened()) return;
+      send({ type: 'rail-activate', tabId: tab.id });
+    });
     r.appendChild(main);
     if (tab.pinned) r.appendChild(el('span', 'ind', '●'));
     if (tab.audible || tab.muted) r.appendChild(el('span', 'ind', tab.muted ? '♪̸' : '♪'));
@@ -1174,6 +1192,7 @@
     close.title = _t('closeTab');
     close.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (justOpened()) return;
       send({ type: 'rail-close', tabId: tab.id });
     });
     r.append(more, close);
@@ -1350,6 +1369,7 @@
   // メニューの外を押したら閉じる。closed Shadow DOM の中のイベントは
   // document から見ると target が host に書き換わるため、host 以外なら外側と判定する。
   document.addEventListener('pointerdown', (event) => {
+    if (!event.isTrusted) return;
     if (!menu.hidden && event.target !== host) closeMenu();
   });
   rail.addEventListener('pointerdown', () => {
