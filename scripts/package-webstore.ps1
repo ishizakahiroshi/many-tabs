@@ -1,3 +1,6 @@
+#Requires -Version 7
+# Windows PowerShell 5.1 の Compress-Archive は ZIP の中のパスを \ 区切りで書く（ZIP の仕様は /）。
+# 出荷する ZIP を作るので、/ で書く PowerShell 7 以降だけで動かす
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot

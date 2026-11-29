@@ -21,6 +21,13 @@ function findPwsh() {
   return null;
 }
 const pwsh = findPwsh();
+// Windows PowerShell 5.1（Windows にだけある）。5.1 の Compress-Archive は ZIP の区切りを \ で書く
+function findWindowsPowerShell() {
+  if (process.platform !== 'win32') return null;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' });
+  return r.status === 0 && r.stdout.trim() === '5' ? 'powershell.exe' : null;
+}
+const windowsPowerShell = findWindowsPowerShell();
 
 const shippedFiles = [
   'manifest.json', 'background.js', 'rail.js', 'rail-config.js', 'sidepanel.html', 'sidepanel.js',
@@ -56,7 +63,7 @@ function fakeRepo({ validateExit = 0, leak = false } = {}) {
   return dir;
 }
 
-function runPackage(dir, cwd) {
+function runPackage(dir, cwd, shell = pwsh) {
   const env = { ...process.env };
   delete env.KB_ROOT;
   delete env.FAMILY_ROOT;
@@ -66,7 +73,7 @@ function runPackage(dir, cwd) {
     `function Compress-Archive { [Environment]::Exit(${REACHED_PACKAGING}) }`,
     `& '${script}'`
   ].join('; ');
-  return spawnSync(pwsh, ['-NoProfile', '-NonInteractive', '-Command', command], {
+  return spawnSync(shell, ['-NoProfile', '-NonInteractive', '-Command', command], {
     cwd: cwd || dir, env, encoding: 'utf8', timeout: 120000
   });
 }
@@ -120,5 +127,15 @@ test('a clean tree with a passing validation reaches packaging', opts, () => {
   try {
     const r = runPackage(dir);
     assert.equal(r.status, REACHED_PACKAGING, r.stderr + r.stdout);
+  } finally { cleanup(dir); }
+});
+
+test('Windows PowerShell 5.1 refuses to package', { skip: windowsPowerShell ? false : 'Windows PowerShell 5.1 is not available' }, () => {
+  const dir = fakeRepo();
+  try {
+    const r = runPackage(dir, undefined, windowsPowerShell);
+    assert.notEqual(r.status, REACHED_PACKAGING, 'packaging continued under Windows PowerShell 5.1');
+    assert.notEqual(r.status, 0);
+    assert.equal(fs.existsSync(path.join(dir, 'dist')), false, 'files were written before the version check');
   } finally { cleanup(dir); }
 });
