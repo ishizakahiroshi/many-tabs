@@ -15,7 +15,9 @@ import { join } from 'node:path';
 // KB_ROOT / FAMILY_ROOT are required env vars (no hardcoded default so this
 // script can ship as portable OSS without exposing a personal directory).
 // If unset, the kb/family watchlists are skipped and only structural regex
-// runs. Setup (example, PowerShell):
+// runs. If set but the folder (or family/people.csv) is missing, the scan stops
+// with exit 2 so a moved watchlist cannot shrink protection silently.
+// Setup (example, PowerShell):
 //   $env:KB_ROOT     = 'C:/path/to/kb'
 //   $env:FAMILY_ROOT = 'C:/path/to/family'
 // bash/zsh:
@@ -256,6 +258,25 @@ function gitList(args) {
     .split('\0').filter(Boolean);
 }
 
+function chdirToRepoRoot() {
+  let top;
+  try {
+    top = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  } catch (e) {
+    const detail = `${e.message || ''}\n${e.stderr || ''}`;
+    if (detail.includes('not a git repository')) {
+      console.error('ERROR: not a git repository');
+      process.exit(2);
+    }
+    throw e;
+  }
+  if (!top) {
+    console.error('ERROR: could not find the repository root (bare repository?)');
+    process.exit(2);
+  }
+  process.chdir(top);
+}
+
 function getFilesByMode(mode) {
   try {
     switch (mode) {
@@ -468,7 +489,8 @@ Options:
   --format=text|json    output format (default: text)
   -h, --help            show this help
 
-Environment (required for full coverage; unset = structural regex only):
+Environment (required for full coverage; unset = structural regex only;
+set but missing = exit 2):
   KB_ROOT       path to kb root containing companies.csv / people.csv / servers.csv / applications.csv
   FAMILY_ROOT   path to family CSV root containing people.csv
   Example (PowerShell): $env:KB_ROOT = 'C:/path/to/kb'
@@ -477,7 +499,7 @@ Environment (required for full coverage; unset = structural regex only):
 Exit codes:
   0  no hits, or hits found but --dry-run / no --block
   1  hits found with --block
-  2  configuration / usage error
+  2  configuration / usage error (including KB_ROOT / FAMILY_ROOT set but not found)
 
 Watchlist sources:
   kb/companies.csv (short_name) / people.csv (name) /
@@ -498,25 +520,37 @@ function main() {
   const kb = loadKbWatchlist(KB_ROOT);
   const family = loadFamilyWatchlist(FAMILY_ROOT);
 
+  // Unset = structural regex only (portable OSS default). Set but missing = the
+  // watchlist was moved or renamed; stop instead of silently scanning with less
+  // protection (fail closed, like doxguard).
+  const missing = [];
+  if (KB_ROOT && !kb.available) {
+    missing.push(`ERROR: KB_ROOT is set but not found: ${KB_ROOT} — fix KB_ROOT (the kb folder may have moved)`);
+    missing.push(`ERROR: KB_ROOT は設定されていますが見つかりません — kb の場所が変わっていないか確かめ、KB_ROOT を直してください`);
+  }
+  if (FAMILY_ROOT && !family.available) {
+    missing.push(`ERROR: FAMILY_ROOT is set but people.csv was not found under it: ${FAMILY_ROOT} — fix FAMILY_ROOT (the family folder may have moved)`);
+    missing.push(`ERROR: FAMILY_ROOT は設定されていますが people.csv が見つかりません — 家族の台帳の場所が変わっていないか確かめ、FAMILY_ROOT を直してください`);
+  }
+  if (missing.length > 0) {
+    for (const m of missing) console.error(m);
+    process.exit(2);
+  }
+
   const warnings = [];
-  if (!kb.available) {
-    if (!KB_ROOT) {
-      warnings.push(`WARN: KB_ROOT env var not set — kb-derived watchlist skipped, structural regex only`);
-      warnings.push(`WARN: KB_ROOT env var が未設定 — kb 由来 watchlist をスキップ・構造 regex のみで継続`);
-    } else {
-      warnings.push(`WARN: KB_ROOT path not found: ${KB_ROOT} — kb-derived watchlist skipped`);
-      warnings.push(`WARN: KB_ROOT パスが見つかりません: ${KB_ROOT} — kb 由来 watchlist をスキップ`);
-    }
+  if (!KB_ROOT) {
+    warnings.push(`WARN: KB_ROOT env var not set — kb-derived watchlist skipped, structural regex only`);
+    warnings.push(`WARN: KB_ROOT env var が未設定 — kb 由来 watchlist をスキップ・構造 regex のみで継続`);
   }
-  if (!family.available) {
-    if (!FAMILY_ROOT) {
-      warnings.push(`WARN: FAMILY_ROOT env var not set — family watchlist skipped`);
-      warnings.push(`WARN: FAMILY_ROOT env var が未設定 — family watchlist をスキップ`);
-    } else {
-      warnings.push(`WARN: FAMILY_ROOT path not found: ${FAMILY_ROOT} — family watchlist skipped`);
-      warnings.push(`WARN: FAMILY_ROOT パスが見つかりません: ${FAMILY_ROOT} — family watchlist をスキップ`);
-    }
+  if (!FAMILY_ROOT) {
+    warnings.push(`WARN: FAMILY_ROOT env var not set — family watchlist skipped`);
+    warnings.push(`WARN: FAMILY_ROOT env var が未設定 — family watchlist をスキップ`);
   }
+
+  // git はパスをリポジトリ直下からの相対で返し（ls-files はさらに cwd の配下に絞る）、
+  // scanFile と EXEMPT_PATHS はそれを cwd 相対で扱う。直下へ移ってから列挙し、
+  // サブディレクトリから実行しても一部だけ走査して OK を出さないようにする
+  chdirToRepoRoot();
 
   // De-duplicate needles (a name can appear in multiple kb tables)
   const needleMap = new Map();
