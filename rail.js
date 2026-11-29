@@ -339,7 +339,12 @@
     free: null,  // {x,y,o,s?} = 浮き配置（帯の中心と向き、任意で長さも 0〜1 割合）。null = 辺に吸着
     lang: null,  // null = ブラウザの言語に従う。切替時はセッション全体で共有
     msgs: null,  // lang 用の実行時カタログ（background から rail-init / broadcast で届く）
-    appliedLang: undefined // 固定ラベルへ最後に反映した言語（undefined = 未反映）
+    appliedLang: undefined, // 固定ラベルへ最後に反映した言語（undefined = 未反映）
+    // 共有の設定（位置・範囲・浮き配置・自動展開・言語）を、覚えている background か自分の操作・
+    // 他のタブからの配信で受け取ったか。受け取っていれば、起き直した background の既定値で上書きしない
+    sessionKnown: false,
+    tabModeKnown: false, // このタブのモードを background から受け取ったか
+    seeding: false       // 起き直した background へ設定を送り返している最中か
   };
 
   const host = document.createElement('div');
@@ -477,9 +482,11 @@
     try { chrome.runtime.sendMessage(msg); } catch (_) { /* ignore */ }
   }
   // 表示モード・位置の切替を background のメモリへ送り、同じタブの遷移をまたいで保持する
-  function sendPref() {
+  // 言語も載せ、background が起き直した直後でも共有の設定がそろうようにする
+  function sendPref(lang = state.lang) {
+    state.sessionKnown = true;
     send({ type: 'rail-pref', mode: state.mode, position: state.position,
-      autoExpand: state.autoExpand, span: state.span, free: state.free });
+      autoExpand: state.autoExpand, span: state.span, free: state.free, lang });
   }
   function faviconUrl(url) {
     if (!url) return null;
@@ -1126,7 +1133,7 @@
     // ▶ lang: 拡張内だけの言語切替（既定はブラウザの言語。セッション全体で共有・再起動で戻る）
     for (const [key, code] of [['langAuto', null], ['langJa', 'ja'], ['langEn', 'en']]) {
       item(_t('languageLabel', _t(key)), state.lang === code, () => {
-        send({ type: 'rail-pref', lang: code });
+        sendPref(code);
       });
     }
     menu.appendChild(el('div', 'menu-sep'));
@@ -1299,6 +1306,24 @@
   function accept(data) {
     state.tabs = data.tabs || [];
     state.groups = new Map((data.groups || []).map(g => [g.id, g]));
+    // service worker が起き直した直後の background（seeded=false）は、共有の設定を既定値で送ってくる。
+    // このレールが設定を知っていれば上書きせず、今の設定を送り返して覚え直させる
+    const keepShared = data.seeded === false && state.sessionKnown;
+    if (data.seeded !== false) state.sessionKnown = true;
+    // このタブで以前切り替えたモード（画面遷移をまたいで保持・background のメモリのみ）。
+    // background が忘れていたら（tabPref が無い）、受け取っていた分を保って送り返す
+    const tabMode = (data.tabPref && typeof data.tabPref === 'object' && typeof data.tabPref.mode === 'string')
+      ? data.tabPref.mode : null;
+    const keepMode = !tabMode && state.tabModeKnown;
+    if (tabMode) state.tabModeKnown = true;
+    if (!keepShared) applySnapshotPrefs(data, tabMode, keepMode);
+    if ((keepShared && canSeedShared()) || keepMode) seedBackground();
+    // 言語が変わったとき（と初回）だけ固定ラベルを張り直す。applyLang は開いているメニューを
+    // 閉じるので、タブ更新のたびに届くスナップショットでは呼ばず、一覧の再描画だけにする
+    if (state.appliedLang !== state.lang) applyLang();
+    else render();
+  }
+  function applySnapshotPrefs(data, tabMode, keepMode) {
     if (typeof data.mode === 'string') state.defaultMode = data.mode;
     if (typeof data.position === 'string') state.defaultPosition = data.position;
     if (typeof data.autoExpand === 'boolean') state.defaultAutoExpand = data.autoExpand;
@@ -1333,19 +1358,31 @@
       state.lang = (data.lang && data.msgs && typeof data.msgs === 'object') ? data.lang : null;
       state.msgs = state.lang ? data.msgs : null;
     }
-    // このタブで以前切り替えたモード（画面遷移をまたいで保持・background のメモリのみ。
-    // 位置はタブ単位ではなくセッション全体の既定として snapshot の position に載る）
-    if (data.tabPref && typeof data.tabPref === 'object') {
-      if (typeof data.tabPref.mode === 'string') state.defaultMode = data.tabPref.mode;
-    }
-    if (!state.modeTouched) setMode(state.defaultMode);
+    // モードはタブ単位（位置はタブ単位ではなくセッション全体の既定として snapshot の position に載る）
+    if (tabMode) state.defaultMode = tabMode;
+    if (!state.modeTouched && !keepMode) setMode(state.defaultMode);
     setPosition(state.defaultPosition);
     setAutoExpand(state.defaultAutoExpand);
     if (state.free) setFree(state.free); // 浮き配置なら pos-* を外して中心座標へ
-    // 言語が変わったとき（と初回）だけ固定ラベルを張り直す。applyLang は開いているメニューを
-    // 閉じるので、タブ更新のたびに届くスナップショットでは呼ばず、一覧の再描画だけにする
-    if (state.appliedLang !== state.lang) applyLang();
-    else render();
+  }
+  // 共有の設定を送り返してよいか（サイト別の上書きがあるページの位置・自動展開はセッションの値ではない）
+  function canSeedShared() {
+    return state.sessionKnown && state.ovPosition === null && state.ovAutoExpand === null;
+  }
+  // rail-init に載せる、このレールが知っている設定。起き直した background が覚え直すのに使う
+  function seedPrefs() {
+    const prefs = {};
+    if (state.modeTouched || state.tabModeKnown) prefs.mode = state.mode;
+    if (canSeedShared()) {
+      Object.assign(prefs, { position: state.position, autoExpand: state.autoExpand,
+        span: state.span, free: state.free, lang: state.lang });
+    }
+    return prefs;
+  }
+  function seedBackground() {
+    if (state.seeding) return;
+    state.seeding = true;
+    requestSnapshot();
   }
 
   // 検索欄（search.html の iframe）からの接続。拡張の API なので、ページのスクリプトは
@@ -1393,6 +1430,8 @@
   });
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg && msg.type === 'rail-tabs' && Array.isArray(msg.tabs)) accept(msg);
+    // 共有の設定の配信を受けたら、このレールの設定はセッションの値になっている
+    if (msg && typeof msg.type === 'string' && msg.type.startsWith('rail-pref-')) state.sessionKnown = true;
     // どこかのタブで位置が変えられたら追従する（位置はセッション全体の既定。
     // 例外はサイト別 overrides で位置を固定しているページのみ）
     if (msg && msg.type === 'rail-pref-position' && typeof msg.position === 'string') {
@@ -1428,13 +1467,21 @@
   });
   // 一覧は表示中のタブにだけ届く（background の pushToWindow）。裏にある間に変わった分は、
   // 表示されたときに取り直す。表示中かどうかも併せて伝え、background の送り先を決めさせる
+  // 知っている設定（seedPrefs）も載せ、起き直した background に覚え直させる
   function requestSnapshot() {
     try {
-      chrome.runtime.sendMessage({ type: 'rail-init', visible: document.visibilityState === 'visible' }, (resp) => {
-        if (chrome.runtime.lastError || !resp) return;
-        accept(resp);
+      chrome.runtime.sendMessage({ type: 'rail-init', visible: document.visibilityState === 'visible',
+        prefs: seedPrefs() }, (resp) => {
+        try {
+          if (chrome.runtime.lastError || !resp) return;
+          accept(resp);
+        } finally {
+          state.seeding = false;
+        }
       });
-    } catch (_) { /* 拡張の更新で切り離された古いスクリプト */ }
+    } catch (_) {
+      state.seeding = false; /* 拡張の更新で切り離された古いスクリプト */
+    }
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') requestSnapshot();

@@ -51,6 +51,11 @@ let SESSION_SPAN = null;
 let SESSION_FREE = null;
 // 言語切替も同じくセッション全体で共有する（null = ブラウザの言語に従う・永続化しない）
 let SESSION_LANG = null;
+// service worker は止まるとメモリの値（上の SESSION_* と railPrefs）を失い、起き直すと既定値に戻る。
+// 起き直したあと、どれかのレールから設定を受け取るまでは seeded=false とし、snapshot に載せて
+// レールへ知らせる（レールは自分の設定を既定値で上書きせず、rail-init の prefs で送り返す）。
+// 最初に届いた設定だけを採る。保存先は増やさない（メモリのみ）
+let seeded = false;
 
 // messages.json と同じ形のカタログから文言を引く（$name$ プレースホルダも同じ規則で置換）
 function catalogFor(lang) {
@@ -135,6 +140,7 @@ async function snapshot(windowId) {
   ]);
   return {
     type: 'rail-tabs',
+    seeded,
     mode: COLLAPSED_MODE,
     position: SESSION_POSITION || POSITION,
     autoExpand: SESSION_AUTO_EXPAND ?? AUTO_EXPAND,
@@ -151,6 +157,22 @@ async function snapshot(windowId) {
     })),
     groups: groups.map(g => ({ id: g.id, title: g.title || '', color: g.color || 'grey' }))
   };
+}
+
+// 起き直した service worker が、レールの rail-init に載った設定から覚え直す。
+// タブ別のモードはそのタブの分が無いときだけ、共有の設定は最初の 1 回だけ採る
+function seedFrom(prefs, tabId) {
+  if (!prefs || typeof prefs !== 'object') return;
+  if (RAIL_MODES.has(prefs.mode) && !railPrefs.has(tabId)) railPrefs.set(tabId, { mode: prefs.mode });
+  if (seeded || !RAIL_POSITIONS.has(prefs.position)) return;
+  seeded = true;
+  SESSION_POSITION = prefs.position;
+  if (typeof prefs.autoExpand === 'boolean') SESSION_AUTO_EXPAND = prefs.autoExpand;
+  const sp = validSpan(prefs.span);
+  if (sp !== undefined) SESSION_SPAN = sp;
+  const fr = validFree(prefs.free);
+  if (fr !== undefined) SESSION_FREE = fr;
+  if (prefs.lang === null || (typeof prefs.lang === 'string' && catalogFor(prefs.lang))) SESSION_LANG = prefs.lang;
 }
 
 // レールが「表示中」と知らせてきたタブ（メモリのみ）。一覧の配信は表示中のタブと各ウィンドウの
@@ -209,6 +231,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg.type === 'rail-init') {
     if (msg.visible === true) visibleTabs.add(sender.tab.id);
     else visibleTabs.delete(sender.tab.id);
+    seedFrom(msg.prefs, sender.tab.id);
     snapshot(win).then(data => {
       data.tabPref = railPrefs.get(sender.tab.id) || null;
       respond(data);
@@ -225,6 +248,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       SESSION_POSITION = msg.position;
       broadcast({ type: 'rail-pref-position', position: SESSION_POSITION });
     }
+    // レールの rail-pref は共有の設定を全部（言語も）載せて来るので、これも覚え直しに数える
+    if (RAIL_POSITIONS.has(msg.position)) seeded = true;
     if (typeof msg.autoExpand === 'boolean' && msg.autoExpand !== SESSION_AUTO_EXPAND) {
       SESSION_AUTO_EXPAND = msg.autoExpand;
       broadcast({ type: 'rail-pref-auto', autoExpand: SESSION_AUTO_EXPAND });
