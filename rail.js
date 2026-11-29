@@ -1224,9 +1224,16 @@
       if (horizontal()) return event.clientX >= b.left + b.width / 2;
       return event.clientY >= b.top + b.height / 2;
     };
-    r.addEventListener('dragover', (event) => {
+    // ドラッグ中は一覧の描き直しを待たせるので、この行の tab は古いことがある。
+    // 移動先は今の一覧から引き直し、閉じられていたら何もしない
+    const dropTarget = () => {
       const srcTab = state.tabs.find(t => t.id === state.draggedTabId);
-      if (!srcTab || srcTab.id === tab.id || srcTab.groupId !== tab.groupId || srcTab.pinned !== tab.pinned) return;
+      const dst = state.tabs.find(t => t.id === tab.id);
+      if (!srcTab || !dst || srcTab.id === dst.id || srcTab.groupId !== dst.groupId || srcTab.pinned !== dst.pinned) return null;
+      return { srcTab, dst };
+    };
+    r.addEventListener('dragover', (event) => {
+      if (!dropTarget()) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       const after = afterMid(event);
@@ -1235,13 +1242,14 @@
     });
     r.addEventListener('dragleave', () => r.classList.remove('drop-before', 'drop-after'));
     r.addEventListener('drop', (event) => {
-      const srcTab = state.tabs.find(t => t.id === state.draggedTabId);
+      const target = dropTarget();
       r.classList.remove('drop-before', 'drop-after');
-      if (!srcTab || srcTab.id === tab.id || srcTab.groupId !== tab.groupId || srcTab.pinned !== tab.pinned) return;
+      if (!target) return;
+      const { srcTab, dst } = target;
       event.preventDefault();
       const after = afterMid(event);
       // chrome.tabs.moveのindexは移動後の位置を指定する。
-      const index = tab.index - (srcTab.index < tab.index ? 1 : 0) + (after ? 1 : 0);
+      const index = dst.index - (srcTab.index < dst.index ? 1 : 0) + (after ? 1 : 0);
       send({ type: 'rail-move', tabId: srcTab.id, index });
     });
     return r;
@@ -1315,7 +1323,11 @@
     if (sp !== undefined) state.span = sp;
     // 浮き配置もセッション全体の既定として載る（サイト別の位置固定があるページでは無視）
     const fr = validFree(data.free);
-    if (fr !== undefined && state.ovPosition === null) state.free = fr;
+    // 浮き配置から辺へ戻るときは setFree(null) で is-free / free-h などのクラスも外す
+    if (fr !== undefined && state.ovPosition === null) {
+      if (state.free && !fr) setFree(null);
+      state.free = fr;
+    }
     // 言語もセッション全体の既定として載る（カタログなしのコードは無効値としてブラウザ言語へ戻す）
     if ('lang' in data) {
       state.lang = (data.lang && data.msgs && typeof data.msgs === 'object') ? data.lang : null;
