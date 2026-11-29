@@ -1,6 +1,6 @@
 # Privacy Policy (English, for submission) — Many Tabs
 
-Last updated: 2026-11-23
+Last updated: 2026-11-30
 
 ## Data use declaration
 
@@ -17,6 +17,7 @@ Many Tabs does **not** collect, transmit, store, or share any user data.
 - The Content Security Policy declares `connect-src 'none'`, blocking all connections from extension pages
 - `chrome.storage`, `localStorage`, IndexedDB, and cookies are not used. Settings live in memory only and are discarded when Chrome restarts
 - The content script (`rail.js`) does not read or modify page content; it only draws its own closed-Shadow-DOM overlay
+- Because the rail lies on top of the page, scripts on the page you are viewing may be able to infer from where the rail receives clicks how many tab rows it shows (including where the pinned tabs end) and when that number changes (with the default setting, where you click icons on the collapsed band to switch tabs). Tab titles and URLs are not visible to the page
 - The rail's search box is an extension page (`search.html`) embedded as an iframe, so what you type there is not visible to the page's scripts
 - A static inspection script (`tests/security-check.py`) mechanically checks forbidden APIs, the permission set, CSP, and the content_scripts declaration on every change
 

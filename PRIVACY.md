@@ -2,7 +2,7 @@
 
 **English** | [日本語は後半](#日本語)
 
-Last updated: 2026-11-21
+Last updated: 2026-11-30
 
 ## Summary
 
@@ -44,6 +44,12 @@ own overlay. The `file:///*` match lets the rail appear on local HTML files and
 can be left unused if you never open such files — it cannot read anything
 beyond drawing its overlay either.
 
+Because the rail lies on top of the page, scripts on the page you are viewing
+may be able to infer from where the rail receives clicks how many tab rows it
+shows (including where the pinned tabs end) and when that number changes (with
+the default setting, where you click icons on the collapsed band to switch
+tabs). Tab titles and URLs are not visible to the page.
+
 ## Changes to this policy
 
 Any changes are published in this file on the public repository. The extension
@@ -53,7 +59,7 @@ has no mechanism to notify users other than an update to the packaged code.
 
 ## 日本語
 
-最終更新: 2026-11-21
+最終更新: 2026-11-30
 
 ## 概要
 
@@ -92,6 +98,12 @@ content script はページ本文を**読み取らず・改変もしません**�
 overlay を描くだけです。`file:///*` へのマッチはローカル HTML ファイルでも
 レールを出すためのもので、使わなければ動作しません。どの場合も overlay
 描画以外のことはできません。
+
+レールはページの上に重なっているため、表示中のページのスクリプトは、
+レールがクリックを受け取る位置から、レールに並んだタブの行数（固定タブの
+区切りを含む）とその増減を推定できる場合があります（畳んだ帯のアイコンを
+押して切り替える既定の設定のとき）。タブのタイトル・URL はページから
+見えません。
 
 ## ポリシーの変更
 
