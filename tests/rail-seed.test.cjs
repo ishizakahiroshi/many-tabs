@@ -66,3 +66,40 @@ test('the mode chosen for this tab is kept when the service worker forgot it', (
   assert.equal(rail.classList.contains('is-slim'), true);
   assert.equal(sent.filter(m => m.type === 'rail-init' && m.prefs && m.prefs.mode === 'slim').length, 1);
 });
+
+test('a rail that knows the settings answers the seed request with them', () => {
+  const { dispatch } = loadRail({ snapshot: { seeded: true, position: 'left', lang: null } });
+  const reply = dispatch({ type: 'rail-seed-request' });
+  assert.equal(reply.prefs.position, 'left');
+  assert.equal('lang' in reply.prefs, true);
+});
+
+test('a rail that does not know the settings answers the seed request without them', () => {
+  const { dispatch } = loadRail({ snapshot: { seeded: false } });
+  const reply = dispatch({ type: 'rail-seed-request' });
+  assert.equal('position' in reply.prefs, false);
+});
+
+test('a change on a rail that did not know the settings sends only that change', () => {
+  const { byClass, dispatch, sent } = loadRail({ snapshot: { seeded: false } });
+  byClass('cap-m').emit('dblclick', {});
+  const pref = sent.filter(m => m.type === 'rail-pref').at(-1);
+  assert.equal(pref.known, false);
+  assert.equal('span' in pref, true);
+  for (const key of ['position', 'autoExpand', 'free', 'lang']) assert.equal(key in pref, false, key);
+  assert.equal('position' in dispatch({ type: 'rail-seed-request' }).prefs, false);
+});
+
+test('a change on a rail that knew the settings sends all of them', () => {
+  const { byClass, sent } = loadRail({ snapshot: { seeded: true } });
+  byClass('cap-m').emit('dblclick', {});
+  const pref = sent.filter(m => m.type === 'rail-pref').at(-1);
+  assert.equal(pref.known, true);
+  for (const key of ['position', 'autoExpand', 'span', 'free', 'lang']) assert.equal(key in pref, true, key);
+});
+
+test('a setting broadcast before the service worker learned the settings does not make the rail think it knows them', () => {
+  const { dispatch } = loadRail({ snapshot: { seeded: false } });
+  dispatch({ type: 'rail-pref-position', position: 'top', seeded: false });
+  assert.equal('position' in dispatch({ type: 'rail-seed-request' }).prefs, false);
+});

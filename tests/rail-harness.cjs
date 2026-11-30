@@ -130,7 +130,12 @@ function loadRail({ autoExpand = false, snapshot: extra = {}, onInit } = {}) {
   const rail = byClass('rail');
   const list = byClass('list');
   const rowOf = tabId => list.children.find(n => n.dataset.tabId === String(tabId));
-  const dispatch = msg => { for (const fn of messageListeners) fn(msg); };
+  // background からの配信を渡す。sendResponse で返された値があれば返す
+  const dispatch = (msg) => {
+    let reply;
+    for (const fn of messageListeners) fn(msg, {}, (r) => { reply = r; });
+    return reply;
+  };
   const pushTabs = (tabs, more = {}) => dispatch({ ...snapshot, type: 'rail-tabs', tabs, ...more });
   return { document, rail, list, byClass, rowOf, sent, clock, dispatch, pushTabs, snapshot };
 }

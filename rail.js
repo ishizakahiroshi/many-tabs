@@ -423,7 +423,7 @@
     event.stopPropagation();
     if (!state.free) return;
     setFree({ x: state.free.x, y: state.free.y, o: state.free.o === 'h' ? 'v' : 'h' });
-    sendPref();
+    sendPref(['free']);
   });
   // 展開時に行がずれないよう、検索・グリップはリストの後ろに置く
   // （リストの上に挿入すると畳み時に狙ったアイコンの行が展開でずれて誤クリックになる）
@@ -482,11 +482,16 @@
     try { chrome.runtime.sendMessage(msg); } catch (_) { /* ignore */ }
   }
   // 表示モード・位置の切替を background のメモリへ送り、同じタブの遷移をまたいで保持する
-  // 言語も載せ、background が起き直した直後でも共有の設定がそろうようにする
-  function sendPref(lang = state.lang) {
-    state.sessionKnown = true;
-    send({ type: 'rail-pref', mode: state.mode, position: state.position,
-      autoExpand: state.autoExpand, span: state.span, free: state.free, lang });
+  // セッションの設定を知っているレールは、言語も含めて全部を載せる（background が起き直した直後でも
+  // 共有の設定がそろう）。知らないレール（起き直した background から既定値を受け取っただけ）は、
+  // 既定値をセッションの設定として広めないよう、変えた項目（keys）だけを載せる
+  function sendPref(keys = [], lang = state.lang) {
+    const all = { position: state.position, autoExpand: state.autoExpand,
+      span: state.span, free: state.free, lang };
+    const msg = { type: 'rail-pref', mode: state.mode, known: state.sessionKnown };
+    if (state.sessionKnown) Object.assign(msg, all);
+    else for (const key of keys) msg[key] = all[key];
+    send(msg);
   }
   function faviconUrl(url) {
     if (!url) return null;
@@ -820,11 +825,11 @@
       setFree(null);
       setPosition(dockTarget);
       setSpan(0, 1);
-      sendPref();
+      sendPref(['position', 'span', 'free']);
       dockTarget = null;
     } else {
       // 同一辺内の範囲移動、またはゾーン外へのドロップ（浮き配置・followFree 済み）
-      if (engaged) sendPref();
+      if (engaged) sendPref(['span', 'free']);
       dockTarget = null;
     }
   }
@@ -880,9 +885,9 @@
     document.removeEventListener('pointermove', spanMove, true);
     document.removeEventListener('pointerup', spanEnd, true);
     document.removeEventListener('pointercancel', spanEnd, true);
-    sendPref(); // 範囲はセッション共有（ドラッグ終了時にまとめて送る）
+    sendPref(['span']); // 範囲はセッション共有（ドラッグ終了時にまとめて送る）
   }
-  function resetSpan() { setSpan(0, 1); sendPref(); }
+  function resetSpan() { setSpan(0, 1); sendPref(['span']); }
   // ▶ free: 浮いている帯では両端のツマミが「帯の長さ」の調整になる。
   // 反対側の端を固定し、カーソル位置まで帯を広げる（中心座標も連動して動く）
   const FREE_MIN_PX = 140;
@@ -920,13 +925,13 @@
     document.removeEventListener('pointermove', freeResize, true);
     document.removeEventListener('pointerup', freeResizeEnd, true);
     document.removeEventListener('pointercancel', freeResizeEnd, true);
-    sendPref(); // 長さはセッション共有（ドラッグ終了時にまとめて送る）
+    sendPref(['free']); // 長さはセッション共有（ドラッグ終了時にまとめて送る）
   }
   // 浮いている帯でツマミをダブルクリックすると、長さ指定を外して自動サイズへ戻す
   function resetFreeSize() {
     if (!state.free) return;
     setFree({ x: state.free.x, y: state.free.y, o: state.free.o });
-    sendPref();
+    sendPref(['free']);
   }
   function capReset() { if (state.free) resetFreeSize(); else resetSpan(); }
   capA.addEventListener('pointerdown', capDown('a'));
@@ -1106,7 +1111,7 @@
       item(_t('positionLabel', _t(key)), !state.free && pos === state.position, () => {
         setFree(null);
         setPosition(pos);
-        sendPref();
+        sendPref(['position', 'free']);
       });
     }
     // ▶ free: 辺から外して「好きなところに配置」できる状態にする。
@@ -1118,22 +1123,22 @@
         y: (r.top + r.height / 2) / window.innerHeight,
         o: horizontal() ? 'h' : 'v'
       });
-      sendPref();
+      sendPref(['free']);
     });
     menu.appendChild(el('div', 'menu-sep'));
     item(_t('autoExpandOn'), state.autoExpand, () => {
       setAutoExpand(true);
-      sendPref();
+      sendPref(['autoExpand']);
     });
     item(_t('autoExpandOff'), !state.autoExpand, () => {
       setAutoExpand(false);
-      sendPref();
+      sendPref(['autoExpand']);
     });
     menu.appendChild(el('div', 'menu-sep'));
     // ▶ lang: 拡張内だけの言語切替（既定はブラウザの言語。セッション全体で共有・再起動で戻る）
     for (const [key, code] of [['langAuto', null], ['langJa', 'ja'], ['langEn', 'en']]) {
       item(_t('languageLabel', _t(key)), state.lang === code, () => {
-        sendPref(code);
+        sendPref(['lang'], code);
       });
     }
     menu.appendChild(el('div', 'menu-sep'));
@@ -1428,10 +1433,18 @@
     event.preventDefault();
     openModeMenu({ x: event.clientX, y: event.clientY });
   });
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    // 起き直した background からの問い合わせ。知っている設定（seedPrefs）だけを返す
+    if (msg && msg.type === 'rail-seed-request') {
+      sendResponse({ prefs: seedPrefs() });
+      return;
+    }
     if (msg && msg.type === 'rail-tabs' && Array.isArray(msg.tabs)) accept(msg);
-    // 共有の設定の配信を受けたら、このレールの設定はセッションの値になっている
-    if (msg && typeof msg.type === 'string' && msg.type.startsWith('rail-pref-')) state.sessionKnown = true;
+    // 覚えている background から共有の設定の配信を受けたら、このレールの設定はセッションの値になっている。
+    // 覚え直す前（seeded=false）の配信は 1 項目だけなので、知っていることにはしない
+    if (msg && typeof msg.type === 'string' && msg.type.startsWith('rail-pref-') && msg.seeded !== false) {
+      state.sessionKnown = true;
+    }
     // どこかのタブで位置が変えられたら追従する（位置はセッション全体の既定。
     // 例外はサイト別 overrides で位置を固定しているページのみ）
     if (msg && msg.type === 'rail-pref-position' && typeof msg.position === 'string') {

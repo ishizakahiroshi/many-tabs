@@ -54,8 +54,11 @@ let SESSION_LANG = null;
 // service worker は止まるとメモリの値（上の SESSION_* と railPrefs）を失い、起き直すと既定値に戻る。
 // 起き直したあと、どれかのレールから設定を受け取るまでは seeded=false とし、snapshot に載せて
 // レールへ知らせる（レールは自分の設定を既定値で上書きせず、rail-init の prefs で送り返す）。
-// 最初に届いた設定だけを採る。保存先は増やさない（メモリのみ）
+// 起き直したらすぐ開いているタブのレールへ問い合わせ、最初に届いた設定だけを採る。
+// どのレールも知らなければ既定値をセッションの設定とする。保存先は増やさない（メモリのみ）
 let seeded = false;
+// seeded=false の間に、設定を知らないレールで変えられた共有の設定（覚え直しで上書きしない）
+const touchedBeforeSeed = new Set();
 
 // messages.json と同じ形のカタログから文言を引く（$name$ プレースホルダも同じ規則で置換）
 function catalogFor(lang) {
@@ -116,9 +119,11 @@ function sameFree(a, b) {
 }
 
 // 位置・自動展開の変更は、開いている全タブのレールへ即時反映する
+// seeded も載せ、覚え直す前の配信でレールが「セッションの設定を知っている」と思い込まないようにする
 function broadcast(message) {
+  const out = { ...message, seeded };
   chrome.tabs.query({}).then(tabs => {
-    for (const t of tabs) chrome.tabs.sendMessage(t.id, message).catch(() => {});
+    for (const t of tabs) chrome.tabs.sendMessage(t.id, out).catch(() => {});
   }).catch(() => {});
 }
 
@@ -161,19 +166,50 @@ async function snapshot(windowId) {
 
 // 起き直した service worker が、レールの rail-init に載った設定から覚え直す。
 // タブ別のモードはそのタブの分が無いときだけ、共有の設定は最初の 1 回だけ採る
+// 設定を知らないレールで先に変えられた項目は上書きしない。覚え直したら、表示中のタブへ配り直す
 function seedFrom(prefs, tabId) {
   if (!prefs || typeof prefs !== 'object') return;
   if (RAIL_MODES.has(prefs.mode) && !railPrefs.has(tabId)) railPrefs.set(tabId, { mode: prefs.mode });
   if (seeded || !RAIL_POSITIONS.has(prefs.position)) return;
-  seeded = true;
-  SESSION_POSITION = prefs.position;
-  if (typeof prefs.autoExpand === 'boolean') SESSION_AUTO_EXPAND = prefs.autoExpand;
+  const keep = key => !touchedBeforeSeed.has(key);
+  if (keep('position')) SESSION_POSITION = prefs.position;
+  if (keep('autoExpand') && typeof prefs.autoExpand === 'boolean') SESSION_AUTO_EXPAND = prefs.autoExpand;
   const sp = validSpan(prefs.span);
-  if (sp !== undefined) SESSION_SPAN = sp;
+  if (keep('span') && sp !== undefined) SESSION_SPAN = sp;
   const fr = validFree(prefs.free);
-  if (fr !== undefined) SESSION_FREE = fr;
-  if (prefs.lang === null || (typeof prefs.lang === 'string' && catalogFor(prefs.lang))) SESSION_LANG = prefs.lang;
+  if (keep('free') && fr !== undefined) SESSION_FREE = fr;
+  if (keep('lang') && (prefs.lang === null || (typeof prefs.lang === 'string' && catalogFor(prefs.lang)))) {
+    SESSION_LANG = prefs.lang;
+  }
+  markSeeded();
 }
+function markSeeded() {
+  if (seeded) return;
+  seeded = true;
+  touchedBeforeSeed.clear();
+  pushToAllWindows();
+}
+function pushToAllWindows() {
+  chrome.tabs.query({}).then(tabs => {
+    for (const w of new Set(tabs.map(t => t.windowId))) schedulePush(w);
+  }).catch(() => {});
+}
+
+// 起き直した直後に、開いているタブのレールへ設定を問い合わせる（新しく開いたタブのレールは
+// 設定を知らないため、裏のタブのレールから覚え直す）。返事が全部そろってもどのレールも
+// 知らなければ（ブラウザの起動直後・拡張の更新直後など）、既定値をセッションの設定とする。
+// 返事をしないタブ（凍結中など）があれば決めずに待つ（後から rail-init で届けば採る）
+async function askTabsForSeed() {
+  let tabs;
+  try { tabs = await chrome.tabs.query({}); } catch (_) { return; }
+  await Promise.all(tabs.map(t =>
+    Promise.resolve(chrome.tabs.sendMessage(t.id, { type: 'rail-seed-request' }))
+      .then(resp => { if (resp && typeof resp === 'object') seedFrom(resp.prefs, t.id); })
+      .catch(() => {})
+  ));
+  markSeeded();
+}
+askTabsForSeed();
 
 // レールが「表示中」と知らせてきたタブ（メモリのみ）。一覧の配信は表示中のタブと各ウィンドウの
 // アクティブタブだけにする。裏のタブへ毎回全一覧を送って描き直すと、タブ数 N に対して
@@ -215,6 +251,13 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     respond({ lang: SESSION_LANG, msgs: catalogFor(SESSION_LANG) });
     return true;
   }
+  // 設定を知らないレール（known=false）とサイドパネルは、変えた項目だけを載せて来る。
+  // 覚え直す前なら、その項目は後から届く設定で上書きしない
+  if (msg && msg.type === 'rail-pref' && !seeded && msg.known !== true) {
+    for (const key of ['position', 'autoExpand', 'span', 'free', 'lang']) {
+      if (key in msg) touchedBeforeSeed.add(key);
+    }
+  }
   if (msg && msg.type === 'rail-pref' && 'lang' in msg) {
     const lang = (typeof msg.lang === 'string' && catalogFor(msg.lang)) ? msg.lang : null;
     if ((msg.lang === null || lang !== null) && lang !== SESSION_LANG) {
@@ -248,8 +291,6 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       SESSION_POSITION = msg.position;
       broadcast({ type: 'rail-pref-position', position: SESSION_POSITION });
     }
-    // レールの rail-pref は共有の設定を全部（言語も）載せて来るので、これも覚え直しに数える
-    if (RAIL_POSITIONS.has(msg.position)) seeded = true;
     if (typeof msg.autoExpand === 'boolean' && msg.autoExpand !== SESSION_AUTO_EXPAND) {
       SESSION_AUTO_EXPAND = msg.autoExpand;
       broadcast({ type: 'rail-pref-auto', autoExpand: SESSION_AUTO_EXPAND });
@@ -268,6 +309,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         broadcast({ type: 'rail-pref-free', free: SESSION_FREE });
       }
     }
+    // 設定を知っていたレールの rail-pref は共有の設定を全部載せて来るので、覚え直しに数える
+    if (msg.known === true && RAIL_POSITIONS.has(msg.position)) markSeeded();
     return false;
   }
   action(msg, win);

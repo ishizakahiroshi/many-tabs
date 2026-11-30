@@ -1,6 +1,6 @@
 'use strict';
 
-// service worker が起き直した直後の background.js が、最初に届いたレールの設定を覚え直すことを確かめる。
+// service worker が起き直した直後の background.js が、レールの設定を覚え直すことを確かめる。
 // background.js を合成の chrome で動かす（値はすべて合成）。
 
 const assert = require('node:assert/strict');
@@ -12,16 +12,23 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'background.js'), 'utf8');
 
-function loadBackground() {
+const never = () => new Promise(() => {});
+const flush = () => new Promise(resolve => setTimeout(resolve, 120));
+
+// tabs: chrome.tabs.query が返すタブ（合成）
+// reply: background → タブの sendMessage への返事（既定は返事なし = Promise が解決しない）
+function loadBackground({ tabs, reply = never } = {}) {
   const listeners = [];
+  const toTabs = [];
   const event = { addListener() {} };
+  const allTabs = tabs || [{ id: 21, index: 0, windowId: 5, title: 'Synthetic', url: '', active: true, groupId: -1 }];
   const chrome = {
     i18n: { getMessage: key => key },
     sidePanel: { setPanelBehavior: () => Promise.resolve() },
     runtime: { onMessage: { addListener(fn) { listeners.push(fn); } } },
     tabs: {
-      query: async () => [{ id: 21, index: 0, windowId: 5, title: 'Synthetic', url: '', active: true, groupId: -1 }],
-      sendMessage: () => Promise.resolve()
+      query: async (q = {}) => allTabs.filter(t => q.windowId === undefined || t.windowId === q.windowId),
+      sendMessage: (tabId, msg) => { toTabs.push({ tabId, msg }); return reply(tabId, msg); }
     },
     tabGroups: { query: async () => [] }
   };
@@ -41,7 +48,7 @@ function loadBackground() {
     for (const fn of listeners) fn(msg, sender, respond);
     setImmediate(() => { if (!replied) resolve(undefined); });
   });
-  return { ask };
+  return { ask, toTabs };
 }
 
 const prefs = {
@@ -77,10 +84,55 @@ test('later rail-init settings do not overwrite the first ones, but restore that
   assert.equal(snap.tabPref.mode, 'hidden');
 });
 
-test('a full rail-pref from a rail also counts as the session settings', async () => {
+test('a full rail-pref from a rail that knew the settings counts as the session settings', async () => {
   const { ask } = loadBackground();
-  await ask({ type: 'rail-pref', mode: 'translucent', position: 'top', autoExpand: false, span: null, free: null, lang: null });
+  await ask({ type: 'rail-pref', known: true, mode: 'translucent', position: 'top', autoExpand: false, span: null, free: null, lang: null });
   const snap = await ask({ type: 'rail-init', visible: true, prefs });
   assert.equal(snap.seeded, true);
   assert.equal(snap.position, 'top');
+});
+
+test('a change from a rail that did not know the settings does not mark them learned', async () => {
+  const { ask } = loadBackground();
+  await ask({ type: 'rail-pref', known: false, mode: 'slim', autoExpand: true });
+  const before = await ask({ type: 'rail-init', visible: true }, 23);
+  assert.equal(before.seeded, false);
+  assert.equal(before.autoExpand, true);
+  // 後から知っているレールの設定が届けば、変えられていない分はそれで覚え直す
+  const snap = await ask({ type: 'rail-init', visible: true, prefs: { ...prefs, autoExpand: false } }, 22);
+  assert.equal(snap.seeded, true);
+  assert.equal(snap.position, 'left');
+  assert.equal(snap.lang, 'en');
+  assert.equal(snap.autoExpand, true);
+});
+
+test('a restarted service worker asks the open tabs for the settings and pushes them to the new tab', async () => {
+  const tabs = [
+    { id: 21, index: 0, windowId: 5, title: 'Synthetic new', url: '', active: true, groupId: -1 },
+    { id: 22, index: 1, windowId: 5, title: 'Synthetic old', url: '', active: false, groupId: -1 }
+  ];
+  const { ask, toTabs } = loadBackground({
+    tabs,
+    reply: async (tabId, msg) => {
+      if (msg.type !== 'rail-seed-request') return undefined;
+      return tabId === 22 ? { prefs } : { prefs: {} };
+    }
+  });
+  await flush();
+  assert.deepEqual(toTabs.filter(m => m.msg.type === 'rail-seed-request').map(m => m.tabId).sort(), [21, 22]);
+  const pushed = toTabs.filter(m => m.msg.type === 'rail-tabs' && m.tabId === 21);
+  assert.equal(pushed.length > 0, true);
+  assert.equal(pushed.at(-1).msg.seeded, true);
+  assert.equal(pushed.at(-1).msg.position, 'left');
+  const snap = await ask({ type: 'rail-init', visible: true }, 21);
+  assert.equal(snap.seeded, true);
+  assert.equal(snap.lang, 'en');
+});
+
+test('when no open tab knows the settings, the defaults become the session settings', async () => {
+  const { ask } = loadBackground({ reply: async () => ({ prefs: {} }) });
+  await flush();
+  const snap = await ask({ type: 'rail-init', visible: true });
+  assert.equal(snap.seeded, true);
+  assert.equal(snap.position, 'right');
 });
