@@ -349,7 +349,14 @@
 
   const host = document.createElement('div');
   host.id = HOST_ID;
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;margin:0;padding:0;border:0;background:none;';
+  // ページの CSS で、クリックを受けたまま見えなくされないよう、style 属性の !important で固める
+  // （ページのスタイルシートの !important より、要素の style 属性の !important が勝つ）
+  host.style.cssText = [
+    'position:fixed', 'inset:0', 'pointer-events:none', 'z-index:2147483647',
+    'margin:0', 'padding:0', 'border:0', 'background:none',
+    'opacity:1', 'visibility:visible', 'filter:none', 'clip-path:none', 'mask:none',
+    'transform:none', 'translate:none', 'rotate:none', 'scale:none', 'mix-blend-mode:normal'
+  ].map(d => d + ' !important').join(';') + ';';
   const shadow = host.attachShadow({ mode: 'closed' });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(CSS);

@@ -40,6 +40,16 @@ test('a click on the collapsed band works when the rail never opened', () => {
   assert.deepEqual(sent.filter(m => m.type === 'rail-activate').map(m => m.tabId), [11]);
 });
 
+test('the page stylesheet cannot hide the rail host while it still takes clicks', () => {
+  const { document } = loadRail({ autoExpand: false });
+  const css = document.documentElement.children[0].style.cssText;
+  // ページの CSS の !important より、要素の style 属性の !important が勝つ
+  for (const prop of ['opacity', 'visibility', 'filter', 'clip-path', 'mask', 'transform', 'translate',
+    'rotate', 'scale', 'mix-blend-mode', 'z-index', 'pointer-events', 'position', 'inset']) {
+    assert.match(css, new RegExp(`(^|;)\\s*${prop}\\s*:[^;]*!important`), prop);
+  }
+});
+
 test('synthetic pointer events do not drive a grip drag', () => {
   const { document, rail, byClass, sent } = loadRail({ autoExpand: true });
   byClass('grip').emit('pointerdown', ev({ isTrusted: true, clientX: 990, clientY: 400 }));
