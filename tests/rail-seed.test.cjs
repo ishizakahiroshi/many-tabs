@@ -138,3 +138,32 @@ test('a change on a site with a position override does not send the override as 
   for (const key of ['position', 'autoExpand', 'free']) assert.equal(key in pref, false, key);
   assert.equal(pref.known, false);
 });
+
+// サイト別の位置固定があるページで、グリップを同じ辺に沿って動かす（合成値）
+function dragGrip({ byClass, document }, from, to) {
+  const at = p => ({ isTrusted: true, button: 0, clientX: p.x, clientY: p.y, preventDefault() {}, stopPropagation() {} });
+  byClass('grip').emit('pointerdown', at(from));
+  document.emit('pointermove', at(to));
+  document.emit('pointerup', at(to));
+}
+const overrideSite = {
+  seeded: true, position: 'right', span: { a: 0.2, b: 0.6 }, free: { x: 0.5, y: 0.5, o: 'v' },
+  overrides: { 'example.test': { position: 'left' } }
+};
+
+test('a drag along the same edge on a site with a position override does not clear the session floating placement', () => {
+  const r = loadRail({ snapshot: overrideSite });
+  assert.equal(r.rail.classList.contains('pos-left'), true);
+  dragGrip(r, { x: 5, y: 300 }, { x: 5, y: 500 });
+  const pref = r.sent.filter(m => m.type === 'rail-pref').at(-1);
+  assert.equal('span' in pref, true);
+  // このページの帯が浮いていないのはサイト別の固定のためで、セッションの浮き配置を外す操作ではない
+  assert.equal('free' in pref, false);
+});
+
+test('dragging the band off the edge on a site with a position override still sends the new floating placement', () => {
+  const r = loadRail({ snapshot: overrideSite });
+  dragGrip(r, { x: 5, y: 300 }, { x: 500, y: 400 });
+  const pref = r.sent.filter(m => m.type === 'rail-pref').at(-1);
+  assert.equal(pref.free !== null && typeof pref.free === 'object', true);
+});

@@ -841,8 +841,10 @@
       sendPref(['position', 'span', 'free']);
       dockTarget = null;
     } else {
-      // 同一辺内の範囲移動、またはゾーン外へのドロップ（浮き配置・followFree 済み）
-      if (engaged) sendPref(['span', 'free']);
+      // 同一辺内の範囲移動、またはゾーン外へのドロップ（浮き配置・followFree 済み）。
+      // 辺に付いたままなら浮き配置は変えていないので送らない（サイト別の位置固定で浮いていないだけの
+      // ページから、セッションの浮き配置を外す値として広めない）
+      if (engaged) sendPref(state.free ? ['span', 'free'] : ['span']);
       dockTarget = null;
     }
   }
