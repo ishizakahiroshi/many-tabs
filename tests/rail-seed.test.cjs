@@ -103,3 +103,26 @@ test('a setting broadcast before the service worker learned the settings does no
   dispatch({ type: 'rail-pref-position', position: 'top', seeded: false });
   assert.equal('position' in dispatch({ type: 'rail-seed-request' }).prefs, false);
 });
+
+test('a one-setting broadcast after seeding makes a rail that did not know the settings fetch all of them', () => {
+  const { dispatch, sent } = loadRail({ snapshot: { seeded: false, position: 'right' } });
+  const initsBefore = sent.filter(m => m.type === 'rail-init').length;
+  dispatch({ type: 'rail-pref-auto', autoExpand: true, seeded: true });
+  // 1 項目だけでは、ほかの項目が既定値のまま。全部の値を取り直すまで、知っていることにしない
+  assert.equal('position' in dispatch({ type: 'rail-seed-request' }).prefs, false);
+  assert.equal(sent.filter(m => m.type === 'rail-init').length, initsBefore + 1);
+});
+
+test('the full snapshot fetched after a one-setting broadcast makes the rail know the settings', () => {
+  let calls = 0;
+  const { rail, dispatch } = loadRail({
+    onInit: () => (++calls === 1
+      ? { tabs: syntheticTabs(), groups: [], mode: 'translucent', position: 'right', autoExpand: false, span: null, free: null, lang: null, seeded: false }
+      : { tabs: syntheticTabs(), groups: [], mode: 'translucent', position: 'left', autoExpand: true, span: null, free: null, lang: null, seeded: true })
+  });
+  dispatch({ type: 'rail-pref-auto', autoExpand: true, seeded: true });
+  assert.equal(rail.classList.contains('pos-left'), true);
+  const reply = dispatch({ type: 'rail-seed-request' });
+  assert.equal(reply.prefs.position, 'left');
+  assert.equal(reply.prefs.autoExpand, true);
+});

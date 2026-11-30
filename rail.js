@@ -1447,10 +1447,11 @@
       return;
     }
     if (msg && msg.type === 'rail-tabs' && Array.isArray(msg.tabs)) accept(msg);
-    // 覚えている background から共有の設定の配信を受けたら、このレールの設定はセッションの値になっている。
-    // 覚え直す前（seeded=false）の配信は 1 項目だけなので、知っていることにはしない
-    if (msg && typeof msg.type === 'string' && msg.type.startsWith('rail-pref-') && msg.seeded !== false) {
-      state.sessionKnown = true;
+    // 配信は 1 項目だけなので、受けても知っていることにはしない（ほかの項目は既定値のままかもしれない）。
+    // 覚えている background からの配信なら、全部の値を取り直す。届いた一覧（seeded=true）で知っていることになる
+    if (msg && typeof msg.type === 'string' && msg.type.startsWith('rail-pref-') && msg.seeded !== false
+      && !state.sessionKnown) {
+      seedBackground();
     }
     // どこかのタブで位置が変えられたら追従する（位置はセッション全体の既定。
     // 例外はサイト別 overrides で位置を固定しているページのみ）
