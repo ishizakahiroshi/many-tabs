@@ -198,15 +198,20 @@ function pushToAllWindows() {
 // 起き直した直後に、開いているタブのレールへ設定を問い合わせる（新しく開いたタブのレールは
 // 設定を知らないため、裏のタブのレールから覚え直す）。返事が全部そろってもどのレールも
 // 知らなければ（ブラウザの起動直後・拡張の更新直後など）、既定値をセッションの設定とする。
-// 返事をしないタブ（凍結中など）があれば決めずに待つ（後から rail-init で届けば採る）
+// 返事をしないタブ（凍結中など）は SEED_ASK_TIMEOUT_MS で「返事なし」とみなす。待ち続けると、
+// どのレールも知らないまま設定を覚えず、その間に変えた設定が次の起き直しで既定値へ戻るため
+const SEED_ASK_TIMEOUT_MS = 1500;
 async function askTabsForSeed() {
   let tabs;
   try { tabs = await chrome.tabs.query({}); } catch (_) { return; }
-  await Promise.all(tabs.map(t =>
-    Promise.resolve(chrome.tabs.sendMessage(t.id, { type: 'rail-seed-request' }))
+  await Promise.all(tabs.map(t => {
+    let timer;
+    const timeout = new Promise(resolve => { timer = setTimeout(resolve, SEED_ASK_TIMEOUT_MS); });
+    const answer = Promise.resolve(chrome.tabs.sendMessage(t.id, { type: 'rail-seed-request' }))
       .then(resp => { if (resp && typeof resp === 'object') seedFrom(resp.prefs, t.id); })
-      .catch(() => {})
-  ));
+      .catch(() => {});
+    return Promise.race([answer, timeout]).finally(() => clearTimeout(timer));
+  }));
   markSeeded();
 }
 askTabsForSeed();

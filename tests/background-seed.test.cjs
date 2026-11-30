@@ -129,6 +129,23 @@ test('a restarted service worker asks the open tabs for the settings and pushes 
   assert.equal(snap.lang, 'en');
 });
 
+test('a tab that never answers does not keep the settings unlearned', async () => {
+  const tabs = [
+    { id: 21, index: 0, windowId: 5, title: 'Synthetic frozen', url: '', active: false, groupId: -1 },
+    { id: 22, index: 1, windowId: 5, title: 'Synthetic new', url: '', active: true, groupId: -1 }
+  ];
+  const { ask } = loadBackground({
+    tabs,
+    reply: (tabId, msg) => (msg.type === 'rail-seed-request' && tabId === 22 ? Promise.resolve({ prefs: {} }) : never())
+  });
+  await flush();
+  assert.equal((await ask({ type: 'rail-init', visible: true }, 22)).seeded, false);
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  const snap = await ask({ type: 'rail-init', visible: true }, 22);
+  assert.equal(snap.seeded, true);
+  assert.equal(snap.position, 'right');
+});
+
 test('when no open tab knows the settings, the defaults become the session settings', async () => {
   const { ask } = loadBackground({ reply: async () => ({ prefs: {} }) });
   await flush();
