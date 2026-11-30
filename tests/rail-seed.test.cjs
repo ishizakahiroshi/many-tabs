@@ -126,3 +126,15 @@ test('the full snapshot fetched after a one-setting broadcast makes the rail kno
   assert.equal(reply.prefs.position, 'left');
   assert.equal(reply.prefs.autoExpand, true);
 });
+
+test('a change on a site with a position override does not send the override as the session position', () => {
+  const { byClass, sent } = loadRail({
+    snapshot: { seeded: true, position: 'right', overrides: { 'example.test': { position: 'left', autoExpand: true } } }
+  });
+  assert.equal(byClass('rail').classList.contains('pos-left'), true);
+  byClass('cap-m').emit('dblclick', {});
+  const pref = sent.filter(m => m.type === 'rail-pref').at(-1);
+  assert.equal('span' in pref, true);
+  for (const key of ['position', 'autoExpand', 'free']) assert.equal(key in pref, false, key);
+  assert.equal(pref.known, false);
+});

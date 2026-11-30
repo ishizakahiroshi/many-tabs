@@ -491,12 +491,14 @@
   // 表示モード・位置の切替を background のメモリへ送り、同じタブの遷移をまたいで保持する
   // セッションの設定を知っているレールは、言語も含めて全部を載せる（background が起き直した直後でも
   // 共有の設定がそろう）。知らないレール（起き直した background から既定値を受け取っただけ）は、
-  // 既定値をセッションの設定として広めないよう、変えた項目（keys）だけを載せる
+  // 既定値をセッションの設定として広めないよう、変えた項目（keys）だけを載せる。
+  // サイト別の上書きがあるページも同じく変えた項目だけにする（上書きの位置・自動展開はセッションの値ではない）
   function sendPref(keys = [], lang = state.lang) {
     const all = { position: state.position, autoExpand: state.autoExpand,
       span: state.span, free: state.free, lang };
-    const msg = { type: 'rail-pref', mode: state.mode, known: state.sessionKnown };
-    if (state.sessionKnown) Object.assign(msg, all);
+    const full = canSeedShared();
+    const msg = { type: 'rail-pref', mode: state.mode, known: full };
+    if (full) Object.assign(msg, all);
     else for (const key of keys) msg[key] = all[key];
     send(msg);
   }
