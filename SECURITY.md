@@ -19,6 +19,19 @@ A useful report includes:
 
 Only the latest version on the `main` branch receives security fixes.
 
+## Known limitations
+
+- **Clicks on a hidden rail.** The rail sits on top of the page. A malicious
+  page can hide the rail with its own CSS and lure you into clicking where the
+  rail is. Such a click can switch to, or close, a tab in the same window (the
+  icons on the collapsed band, the × that appears when you hover an icon, and
+  the rows of a rail opened by auto-expand). Synthetic mouse events from page
+  scripts do not open the rail, and clicks right after the rail opens are
+  ignored. This is not blocked further, because the remaining options would
+  slow down tab switching from the band or make legitimate clicks fail. A
+  closed tab can be restored with Chrome's "Reopen closed tab"
+  (`Ctrl+Shift+T`). See the README section on security and privacy.
+
 ## Response
 
 Many Tabs is a personal project maintained on a best-effort basis. There is no
@@ -45,6 +58,18 @@ GitHub のこのリポジトリの **Security** タブを開き、**Report a vul
 ## 修正の対象
 
 修正するのは `main` ブランチの最新版だけです。
+
+## 分かっている制約
+
+- **見えなくしたレールへのクリック:** レールはページの上に重なっています。
+  悪意のあるページがページの CSS でレールを見えなくし、その位置へのクリックを
+  誘うと、同じウィンドウのタブの切り替えや、タブを閉じることが起きる場合が
+  あります（畳んだ帯のアイコン、アイコンに重ねると出る ×、自動展開で開いた
+  レールの行が対象）。ページのスクリプトが作った偽のマウス操作ではレールは
+  開かず、開いた直後のクリックも受けません。残る道を塞ぐ案は、帯からのタブ
+  切り替えを遅くするか、正しいクリックを効かなくするため、採っていません。
+  閉じたタブは Chrome の「閉じたタブを開く」（`Ctrl+Shift+T`）で戻せます。
+  README の「セキュリティ / プライバシー」も参照してください。
 
 ## 対応
 
