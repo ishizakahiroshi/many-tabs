@@ -23,11 +23,15 @@ Only the latest version on the `main` branch receives security fixes.
 
 - **Clicks on a hidden rail.** The rail sits on top of the page. A malicious
   page can hide the rail with its own CSS and lure you into clicking where the
-  rail is. Such a click can switch to, or close, a tab in the same window (the
-  icons on the collapsed band, the × that appears when you hover an icon, and
-  the rows of a rail opened by auto-expand). Synthetic mouse events from page
-  scripts do not open the rail, and clicks right after the rail opens are
-  ignored. This is not blocked further, because the remaining options would
+  rail is. Such a click can mainly switch to or close a tab in the same window,
+  open a new tab, pin, mute or otherwise act on a tab, or change the rail
+  settings (position, display mode, auto-expand, language). The icons on the
+  collapsed band, the × that appears when you hover an icon, the + button and
+  the gear can be clicked without opening the rail. The rows and the "⋯" menu
+  of an open rail can be clicked however the rail was opened (auto-expand, the
+  handle, or the settings menu). Synthetic mouse events from page scripts do
+  not open the rail, and right after the rail opens, clicks on a row or its ×
+  are ignored. This is not blocked further, because the remaining options would
   slow down tab switching from the band or make legitimate clicks fail. A
   closed tab can be restored with Chrome's "Reopen closed tab"
   (`Ctrl+Shift+T`). See the README section on security and privacy.
@@ -63,10 +67,14 @@ GitHub のこのリポジトリの **Security** タブを開き、**Report a vul
 
 - **見えなくしたレールへのクリック:** レールはページの上に重なっています。
   悪意のあるページがページの CSS でレールを見えなくし、その位置へのクリックを
-  誘うと、同じウィンドウのタブの切り替えや、タブを閉じることが起きる場合が
-  あります（畳んだ帯のアイコン、アイコンに重ねると出る ×、自動展開で開いた
-  レールの行が対象）。ページのスクリプトが作った偽のマウス操作ではレールは
-  開かず、開いた直後のクリックも受けません。残る道を塞ぐ案は、帯からのタブ
+  誘うと、主に、同じウィンドウのタブの切り替え・タブを閉じること・新しい
+  タブを開くこと・タブの固定やミュートなどの操作・レールの設定（位置・
+  畳み方・自動展開・言語）の変更が起きる場合があります。畳んだ帯のアイコン、
+  アイコンに重ねると出る ×、＋、歯車は、レールを開かなくても押せます。
+  開いたレールの行と「⋯」のメニューは、自動展開・ツマミ・設定メニューの
+  どれで開いたときも押せます。ページのスクリプトが作った偽のマウス操作では
+  レールは開かず、開いた直後は行の切り替えと × のクリックを受けません。
+  残る道を塞ぐ案は、帯からのタブ
   切り替えを遅くするか、正しいクリックを効かなくするため、採っていません。
   閉じたタブは Chrome の「閉じたタブを開く」（`Ctrl+Shift+T`）で戻せます。
   README の「セキュリティ / プライバシー」も参照してください。
