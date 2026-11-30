@@ -46,9 +46,11 @@ beyond drawing its overlay either.
 
 Because the rail lies on top of the page, scripts on the page you are viewing
 may be able to infer from where the rail receives clicks how many tab rows it
-shows (including where the pinned tabs end) and when that number changes (with
-the default setting, where you click icons on the collapsed band to switch
-tabs). Tab titles and URLs are not visible to the page.
+shows (including where the pinned tabs end) and when that number changes
+(whenever icons on the collapsed band can be clicked to switch tabs: with
+auto-expand off, which is the default, and when the band is on the top or
+bottom edge or floats horizontally). Tab titles and URLs are not visible to
+the page.
 
 ## Changes to this policy
 
@@ -102,7 +104,8 @@ overlay を描くだけです。`file:///*` へのマッチはローカル HTML 
 レールはページの上に重なっているため、表示中のページのスクリプトは、
 レールがクリックを受け取る位置から、レールに並んだタブの行数（固定タブの
 区切りを含む）とその増減を推定できる場合があります（畳んだ帯のアイコンを
-押して切り替える既定の設定のとき）。タブのタイトル・URL はページから
+押して切り替えられるとき。自動展開 OFF の既定の設定と、上下の辺・横向きの
+浮き配置に置いた帯がこれに当たります）。タブのタイトル・URL はページから
 見えません。
 
 ## ポリシーの変更
