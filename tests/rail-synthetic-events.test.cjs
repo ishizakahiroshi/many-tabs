@@ -45,9 +45,18 @@ test('the page stylesheet cannot hide the rail host while it still takes clicks'
   const css = document.documentElement.children[0].style.cssText;
   // ページの CSS の !important より、要素の style 属性の !important が勝つ
   for (const prop of ['opacity', 'visibility', 'filter', 'clip-path', 'mask', 'transform', 'translate',
-    'rotate', 'scale', 'mix-blend-mode', 'z-index', 'pointer-events', 'position', 'inset']) {
+    'rotate', 'scale', 'mix-blend-mode', '-webkit-mask-box-image', 'z-index', 'pointer-events', 'position', 'inset']) {
     assert.match(css, new RegExp(`(^|;)\\s*${prop}\\s*:[^;]*!important`), prop);
   }
+});
+
+test('host properties the list does not name are reset too, before the listed ones', () => {
+  const { document } = loadRail({ autoExpand: false });
+  const decls = document.documentElement.children[0].style.cssText.split(';').map(d => d.trim()).filter(Boolean);
+  // 名前を挙げていない見え方の指定（-webkit-* の新しいものなど）も、最初の all でまとめて既定に戻す。
+  // all は後ろの宣言を打ち消さないよう先頭に置く
+  assert.equal(decls[0], 'all:initial !important');
+  assert.equal(decls.filter(d => d.startsWith('all:')).length, 1);
 });
 
 test('synthetic pointer events do not drive a grip drag', () => {

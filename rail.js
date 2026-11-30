@@ -350,11 +350,15 @@
   const host = document.createElement('div');
   host.id = HOST_ID;
   // ページの CSS で、クリックを受けたまま見えなくされないよう、style 属性の !important で固める
-  // （ページのスタイルシートの !important より、要素の style 属性の !important が勝つ）
+  // （ページのスタイルシートの !important より、要素の style 属性の !important が勝つ）。
+  // 先頭の all で、名前を挙げていない指定（-webkit-mask-box-image や、影の中へ受け継がれる文字の色など）も
+  // まとめて既定に戻す。all は後ろの宣言を打ち消さないよう先頭に置く
   host.style.cssText = [
+    'all:initial',
     'position:fixed', 'inset:0', 'pointer-events:none', 'z-index:2147483647',
     'margin:0', 'padding:0', 'border:0', 'background:none',
     'opacity:1', 'visibility:visible', 'filter:none', 'clip-path:none', 'mask:none',
+    '-webkit-mask-box-image:none',
     'transform:none', 'translate:none', 'rotate:none', 'scale:none', 'mix-blend-mode:normal'
   ].map(d => d + ' !important').join(';') + ';';
   const shadow = host.attachShadow({ mode: 'closed' });
