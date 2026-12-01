@@ -339,12 +339,28 @@
     free: null,  // {x,y,o,s?} = 浮き配置（帯の中心と向き、任意で長さも 0〜1 割合）。null = 辺に吸着
     lang: null,  // null = ブラウザの言語に従う。切替時はセッション全体で共有
     msgs: null,  // lang 用の実行時カタログ（background から rail-init / broadcast で届く）
-    appliedLang: undefined // 固定ラベルへ最後に反映した言語（undefined = 未反映）
+    appliedLang: undefined, // 固定ラベルへ最後に反映した言語（undefined = 未反映）
+    // 共有の設定（位置・範囲・浮き配置・自動展開・言語）を、覚えている background か自分の操作・
+    // 他のタブからの配信で受け取ったか。受け取っていれば、起き直した background の既定値で上書きしない
+    sessionKnown: false,
+    tabModeKnown: false, // このタブのモードを background から受け取ったか
+    seeding: false       // 起き直した background へ設定を送り返している最中か
   };
 
   const host = document.createElement('div');
   host.id = HOST_ID;
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;margin:0;padding:0;border:0;background:none;';
+  // ページの CSS で、クリックを受けたまま見えなくされないよう、style 属性の !important で固める
+  // （ページのスタイルシートの !important より、要素の style 属性の !important が勝つ）。
+  // 先頭の all で、名前を挙げていない指定（-webkit-mask-box-image や、影の中へ受け継がれる文字の色など）も
+  // まとめて既定に戻す。all は後ろの宣言を打ち消さないよう先頭に置く
+  host.style.cssText = [
+    'all:initial',
+    'position:fixed', 'inset:0', 'pointer-events:none', 'z-index:2147483647',
+    'margin:0', 'padding:0', 'border:0', 'background:none',
+    'opacity:1', 'visibility:visible', 'filter:none', 'clip-path:none', 'mask:none',
+    '-webkit-mask-box-image:none',
+    'transform:none', 'translate:none', 'rotate:none', 'scale:none', 'mix-blend-mode:normal'
+  ].map(d => d + ' !important').join(';') + ';';
   const shadow = host.attachShadow({ mode: 'closed' });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(CSS);
@@ -418,7 +434,7 @@
     event.stopPropagation();
     if (!state.free) return;
     setFree({ x: state.free.x, y: state.free.y, o: state.free.o === 'h' ? 'v' : 'h' });
-    sendPref();
+    sendPref(['free']);
   });
   // 展開時に行がずれないよう、検索・グリップはリストの後ろに置く
   // （リストの上に挿入すると畳み時に狙ったアイコンの行が展開でずれて誤クリックになる）
@@ -477,9 +493,18 @@
     try { chrome.runtime.sendMessage(msg); } catch (_) { /* ignore */ }
   }
   // 表示モード・位置の切替を background のメモリへ送り、同じタブの遷移をまたいで保持する
-  function sendPref() {
-    send({ type: 'rail-pref', mode: state.mode, position: state.position,
-      autoExpand: state.autoExpand, span: state.span, free: state.free });
+  // セッションの設定を知っているレールは、言語も含めて全部を載せる（background が起き直した直後でも
+  // 共有の設定がそろう）。知らないレール（起き直した background から既定値を受け取っただけ）は、
+  // 既定値をセッションの設定として広めないよう、変えた項目（keys）だけを載せる。
+  // サイト別の上書きがあるページも同じく変えた項目だけにする（上書きの位置・自動展開はセッションの値ではない）
+  function sendPref(keys = [], lang = state.lang) {
+    const all = { position: state.position, autoExpand: state.autoExpand,
+      span: state.span, free: state.free, lang };
+    const full = canSeedShared();
+    const msg = { type: 'rail-pref', mode: state.mode, known: full };
+    if (full) Object.assign(msg, all);
+    else for (const key of keys) msg[key] = all[key];
+    send(msg);
   }
   function faviconUrl(url) {
     if (!url) return null;
@@ -495,10 +520,18 @@
 
   // メニュー表示中・検索語の入力中・ドラッグ中は、カーソルが外れても
   // レールを展開したままにする（操作中に 44px へ畳まれると行き先を失うため）。
+  // 展開した直後のクリックは行の切替・× に通さない（展開と同時に押されたクリックで、
+  // 利用者が狙っていないタブを操作しないため）
+  const OPEN_CLICK_GUARD_MS = 400;
+  let openedAt = -Infinity;
+  function justOpened() {
+    return performance.now() - openedAt < OPEN_CLICK_GUARD_MS;
+  }
   function syncOpen() {
     const open = state.pointerNear || state.filter !== '' || !menu.hidden || Number.isInteger(state.draggedTabId);
     // 展開中は行内の × を使うので、畳み帯専用のタイトルカードは畳む
     if (open) { hideTip(); ensureSearchFrame(); }
+    if (open && !rail.classList.contains('is-open')) openedAt = performance.now();
     rail.classList.toggle('is-open', open);
     notch.title = open ? _t('railClose') : _t('railOpen');
   }
@@ -753,7 +786,10 @@
     state.span = (a === 0 && b === 1) ? null : { a, b };
     applySpan();
   }
+  // ドラッグ・展開は利用者の実操作だけで動かす。ページは document へ合成イベント
+  // （isTrusted=false）を投げられるので、それで帯を動かしたり開いたりさせない
   function dockMove(event) {
+    if (!event.isTrusted) return;
     if (dockStart) {
       const dx = event.clientX - dockStart.x;
       const dy = event.clientY - dockStart.y;
@@ -787,6 +823,7 @@
     setFree({ x: Math.max(0, Math.min(x, 1)), y: Math.max(0, Math.min(y, 1)), o });
   }
   function dockEnd(event) {
+    if (!event.isTrusted) return;
     dockDragging = false;
     const engaged = !dockStart; // 6px の閾値を超えて実際にドラッグしたか
     dockMove(event);
@@ -801,11 +838,13 @@
       setFree(null);
       setPosition(dockTarget);
       setSpan(0, 1);
-      sendPref();
+      sendPref(['position', 'span', 'free']);
       dockTarget = null;
     } else {
-      // 同一辺内の範囲移動、またはゾーン外へのドロップ（浮き配置・followFree 済み）
-      if (engaged) sendPref();
+      // 同一辺内の範囲移動、またはゾーン外へのドロップ（浮き配置・followFree 済み）。
+      // 辺に付いたままなら浮き配置は変えていないので送らない（サイト別の位置固定で浮いていないだけの
+      // ページから、セッションの浮き配置を外す値として広めない）
+      if (engaged) sendPref(state.free ? ['span', 'free'] : ['span']);
       dockTarget = null;
     }
   }
@@ -820,7 +859,7 @@
     document.addEventListener('pointercancel', dockEnd, true);
   }
   grip.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     startDockDrag(event);
   });
@@ -829,7 +868,7 @@
   let spanDrag = null;
   function capDown(kind) {
     return (event) => {
-      if (event.button !== 0) return;
+      if (!event.isTrusted || event.button !== 0) return;
       // ▶ free: 浮いている帯の端ツマミは範囲ではなく「帯の長さ」の調整になる
       if (state.free) { freeCapDown(kind, event); return; }
       event.preventDefault();
@@ -843,7 +882,7 @@
     };
   }
   function spanMove(event) {
-    if (!spanDrag) return;
+    if (!event.isTrusted || !spanDrag) return;
     const pos = Math.max(0, Math.min(axisPos(event) / axisMax(), 1));
     const min = spanMin();
     if (spanDrag.kind === 'a') {
@@ -854,16 +893,16 @@
       moveSpanTo(pos);
     }
   }
-  function spanEnd() {
-    if (!spanDrag) return;
+  function spanEnd(event) {
+    if (!event.isTrusted || !spanDrag) return;
     spanDrag = null;
     rail.classList.remove('is-span-drag');
     document.removeEventListener('pointermove', spanMove, true);
     document.removeEventListener('pointerup', spanEnd, true);
     document.removeEventListener('pointercancel', spanEnd, true);
-    sendPref(); // 範囲はセッション共有（ドラッグ終了時にまとめて送る）
+    sendPref(['span']); // 範囲はセッション共有（ドラッグ終了時にまとめて送る）
   }
-  function resetSpan() { setSpan(0, 1); sendPref(); }
+  function resetSpan() { setSpan(0, 1); sendPref(['span']); }
   // ▶ free: 浮いている帯では両端のツマミが「帯の長さ」の調整になる。
   // 反対側の端を固定し、カーソル位置まで帯を広げる（中心座標も連動して動く）
   const FREE_MIN_PX = 140;
@@ -885,7 +924,7 @@
     document.addEventListener('pointercancel', freeResizeEnd, true);
   }
   function freeResize(event) {
-    if (!freeDrag || !state.free) return;
+    if (!event.isTrusted || !freeDrag || !state.free) return;
     const axis = freeDrag.h ? window.innerWidth : window.innerHeight;
     const pos = freeDrag.h ? event.clientX : event.clientY;
     const size = Math.max(FREE_MIN_PX, Math.min(Math.abs(pos - freeDrag.fixed), axis * FREE_MAX));
@@ -894,26 +933,27 @@
     if (freeDrag.h) f.x = center / axis; else f.y = center / axis;
     setFree(f);
   }
-  function freeResizeEnd() {
-    if (!freeDrag) return;
+  function freeResizeEnd(event) {
+    if (!event.isTrusted || !freeDrag) return;
     freeDrag = null;
     rail.classList.remove('is-span-drag');
     document.removeEventListener('pointermove', freeResize, true);
     document.removeEventListener('pointerup', freeResizeEnd, true);
     document.removeEventListener('pointercancel', freeResizeEnd, true);
-    sendPref(); // 長さはセッション共有（ドラッグ終了時にまとめて送る）
+    sendPref(['free']); // 長さはセッション共有（ドラッグ終了時にまとめて送る）
   }
   // 浮いている帯でツマミをダブルクリックすると、長さ指定を外して自動サイズへ戻す
   function resetFreeSize() {
     if (!state.free) return;
     setFree({ x: state.free.x, y: state.free.y, o: state.free.o });
-    sendPref();
+    sendPref(['free']);
   }
   function capReset() { if (state.free) resetFreeSize(); else resetSpan(); }
   capA.addEventListener('pointerdown', capDown('a'));
   capB.addEventListener('pointerdown', capDown('b'));
   // ▶ free: 浮いている帯では中央ツマミが移動ハンドルになる（端のゾーンへ落とせば吸着）
   capM.addEventListener('pointerdown', (event) => {
+    if (!event.isTrusted) return;
     if (state.free) {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -928,6 +968,8 @@
   capM.addEventListener('dblclick', capReset);
 
   document.addEventListener('mousemove', (event) => {
+    // ページの合成 mousemove（isTrusted=false）では開かない・開いたままにしない
+    if (!event.isTrusted) return;
     // ▶ spanDrag・freeDrag（浮き帯の長さ変更）中も開いたままにする
     if (dockDragging || spanDrag || freeDrag) { clearTimeout(closeTimer); hideTip(); return; }
     // ▶ free: 浮いている帯の近接判定は画面端ではなく帯の矩形で行う
@@ -1084,7 +1126,7 @@
       item(_t('positionLabel', _t(key)), !state.free && pos === state.position, () => {
         setFree(null);
         setPosition(pos);
-        sendPref();
+        sendPref(['position', 'free']);
       });
     }
     // ▶ free: 辺から外して「好きなところに配置」できる状態にする。
@@ -1096,22 +1138,22 @@
         y: (r.top + r.height / 2) / window.innerHeight,
         o: horizontal() ? 'h' : 'v'
       });
-      sendPref();
+      sendPref(['free']);
     });
     menu.appendChild(el('div', 'menu-sep'));
     item(_t('autoExpandOn'), state.autoExpand, () => {
       setAutoExpand(true);
-      sendPref();
+      sendPref(['autoExpand']);
     });
     item(_t('autoExpandOff'), !state.autoExpand, () => {
       setAutoExpand(false);
-      sendPref();
+      sendPref(['autoExpand']);
     });
     menu.appendChild(el('div', 'menu-sep'));
     // ▶ lang: 拡張内だけの言語切替（既定はブラウザの言語。セッション全体で共有・再起動で戻る）
     for (const [key, code] of [['langAuto', null], ['langJa', 'ja'], ['langEn', 'en']]) {
       item(_t('languageLabel', _t(key)), state.lang === code, () => {
-        send({ type: 'rail-pref', lang: code });
+        sendPref(['lang'], code);
       });
     }
     menu.appendChild(el('div', 'menu-sep'));
@@ -1157,7 +1199,10 @@
       main.appendChild(dot);
     }
     main.appendChild(el('span', 'title', tab.title || (tab.url ? _t('loading') : _t('newTab'))));
-    main.addEventListener('click', () => send({ type: 'rail-activate', tabId: tab.id }));
+    main.addEventListener('click', () => {
+      if (justOpened()) return;
+      send({ type: 'rail-activate', tabId: tab.id });
+    });
     r.appendChild(main);
     if (tab.pinned) r.appendChild(el('span', 'ind', '●'));
     if (tab.audible || tab.muted) r.appendChild(el('span', 'ind', tab.muted ? '♪̸' : '♪'));
@@ -1174,6 +1219,7 @@
     close.title = _t('closeTab');
     close.addEventListener('click', (event) => {
       event.stopPropagation();
+      if (justOpened()) return;
       send({ type: 'rail-close', tabId: tab.id });
     });
     r.append(more, close);
@@ -1205,9 +1251,16 @@
       if (horizontal()) return event.clientX >= b.left + b.width / 2;
       return event.clientY >= b.top + b.height / 2;
     };
-    r.addEventListener('dragover', (event) => {
+    // ドラッグ中は一覧の描き直しを待たせるので、この行の tab は古いことがある。
+    // 移動先は今の一覧から引き直し、閉じられていたら何もしない
+    const dropTarget = () => {
       const srcTab = state.tabs.find(t => t.id === state.draggedTabId);
-      if (!srcTab || srcTab.id === tab.id || srcTab.groupId !== tab.groupId || srcTab.pinned !== tab.pinned) return;
+      const dst = state.tabs.find(t => t.id === tab.id);
+      if (!srcTab || !dst || srcTab.id === dst.id || srcTab.groupId !== dst.groupId || srcTab.pinned !== dst.pinned) return null;
+      return { srcTab, dst };
+    };
+    r.addEventListener('dragover', (event) => {
+      if (!dropTarget()) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       const after = afterMid(event);
@@ -1216,13 +1269,14 @@
     });
     r.addEventListener('dragleave', () => r.classList.remove('drop-before', 'drop-after'));
     r.addEventListener('drop', (event) => {
-      const srcTab = state.tabs.find(t => t.id === state.draggedTabId);
+      const target = dropTarget();
       r.classList.remove('drop-before', 'drop-after');
-      if (!srcTab || srcTab.id === tab.id || srcTab.groupId !== tab.groupId || srcTab.pinned !== tab.pinned) return;
+      if (!target) return;
+      const { srcTab, dst } = target;
       event.preventDefault();
       const after = afterMid(event);
       // chrome.tabs.moveのindexは移動後の位置を指定する。
-      const index = tab.index - (srcTab.index < tab.index ? 1 : 0) + (after ? 1 : 0);
+      const index = dst.index - (srcTab.index < dst.index ? 1 : 0) + (after ? 1 : 0);
       send({ type: 'rail-move', tabId: srcTab.id, index });
     });
     return r;
@@ -1272,6 +1326,24 @@
   function accept(data) {
     state.tabs = data.tabs || [];
     state.groups = new Map((data.groups || []).map(g => [g.id, g]));
+    // service worker が起き直した直後の background（seeded=false）は、共有の設定を既定値で送ってくる。
+    // このレールが設定を知っていれば上書きせず、今の設定を送り返して覚え直させる
+    const keepShared = data.seeded === false && state.sessionKnown;
+    if (data.seeded !== false) state.sessionKnown = true;
+    // このタブで以前切り替えたモード（画面遷移をまたいで保持・background のメモリのみ）。
+    // background が忘れていたら（tabPref が無い）、受け取っていた分を保って送り返す
+    const tabMode = (data.tabPref && typeof data.tabPref === 'object' && typeof data.tabPref.mode === 'string')
+      ? data.tabPref.mode : null;
+    const keepMode = !tabMode && state.tabModeKnown;
+    if (tabMode) state.tabModeKnown = true;
+    if (!keepShared) applySnapshotPrefs(data, tabMode, keepMode);
+    if ((keepShared && canSeedShared()) || keepMode) seedBackground();
+    // 言語が変わったとき（と初回）だけ固定ラベルを張り直す。applyLang は開いているメニューを
+    // 閉じるので、タブ更新のたびに届くスナップショットでは呼ばず、一覧の再描画だけにする
+    if (state.appliedLang !== state.lang) applyLang();
+    else render();
+  }
+  function applySnapshotPrefs(data, tabMode, keepMode) {
     if (typeof data.mode === 'string') state.defaultMode = data.mode;
     if (typeof data.position === 'string') state.defaultPosition = data.position;
     if (typeof data.autoExpand === 'boolean') state.defaultAutoExpand = data.autoExpand;
@@ -1296,25 +1368,41 @@
     if (sp !== undefined) state.span = sp;
     // 浮き配置もセッション全体の既定として載る（サイト別の位置固定があるページでは無視）
     const fr = validFree(data.free);
-    if (fr !== undefined && state.ovPosition === null) state.free = fr;
+    // 浮き配置から辺へ戻るときは setFree(null) で is-free / free-h などのクラスも外す
+    if (fr !== undefined && state.ovPosition === null) {
+      if (state.free && !fr) setFree(null);
+      state.free = fr;
+    }
     // 言語もセッション全体の既定として載る（カタログなしのコードは無効値としてブラウザ言語へ戻す）
     if ('lang' in data) {
       state.lang = (data.lang && data.msgs && typeof data.msgs === 'object') ? data.lang : null;
       state.msgs = state.lang ? data.msgs : null;
     }
-    // このタブで以前切り替えたモード（画面遷移をまたいで保持・background のメモリのみ。
-    // 位置はタブ単位ではなくセッション全体の既定として snapshot の position に載る）
-    if (data.tabPref && typeof data.tabPref === 'object') {
-      if (typeof data.tabPref.mode === 'string') state.defaultMode = data.tabPref.mode;
-    }
-    if (!state.modeTouched) setMode(state.defaultMode);
+    // モードはタブ単位（位置はタブ単位ではなくセッション全体の既定として snapshot の position に載る）
+    if (tabMode) state.defaultMode = tabMode;
+    if (!state.modeTouched && !keepMode) setMode(state.defaultMode);
     setPosition(state.defaultPosition);
     setAutoExpand(state.defaultAutoExpand);
     if (state.free) setFree(state.free); // 浮き配置なら pos-* を外して中心座標へ
-    // 言語が変わったとき（と初回）だけ固定ラベルを張り直す。applyLang は開いているメニューを
-    // 閉じるので、タブ更新のたびに届くスナップショットでは呼ばず、一覧の再描画だけにする
-    if (state.appliedLang !== state.lang) applyLang();
-    else render();
+  }
+  // 共有の設定を送り返してよいか（サイト別の上書きがあるページの位置・自動展開はセッションの値ではない）
+  function canSeedShared() {
+    return state.sessionKnown && state.ovPosition === null && state.ovAutoExpand === null;
+  }
+  // rail-init に載せる、このレールが知っている設定。起き直した background が覚え直すのに使う
+  function seedPrefs() {
+    const prefs = {};
+    if (state.modeTouched || state.tabModeKnown) prefs.mode = state.mode;
+    if (canSeedShared()) {
+      Object.assign(prefs, { position: state.position, autoExpand: state.autoExpand,
+        span: state.span, free: state.free, lang: state.lang });
+    }
+    return prefs;
+  }
+  function seedBackground() {
+    if (state.seeding) return;
+    state.seeding = true;
+    requestSnapshot();
   }
 
   // 検索欄（search.html の iframe）からの接続。拡張の API なので、ページのスクリプトは
@@ -1350,6 +1438,7 @@
   // メニューの外を押したら閉じる。closed Shadow DOM の中のイベントは
   // document から見ると target が host に書き換わるため、host 以外なら外側と判定する。
   document.addEventListener('pointerdown', (event) => {
+    if (!event.isTrusted) return;
     if (!menu.hidden && event.target !== host) closeMenu();
   });
   rail.addEventListener('pointerdown', () => {
@@ -1359,8 +1448,19 @@
     event.preventDefault();
     openModeMenu({ x: event.clientX, y: event.clientY });
   });
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    // 起き直した background からの問い合わせ。知っている設定（seedPrefs）だけを返す
+    if (msg && msg.type === 'rail-seed-request') {
+      sendResponse({ prefs: seedPrefs() });
+      return;
+    }
     if (msg && msg.type === 'rail-tabs' && Array.isArray(msg.tabs)) accept(msg);
+    // 配信は 1 項目だけなので、受けても知っていることにはしない（ほかの項目は既定値のままかもしれない）。
+    // 覚えている background からの配信なら、全部の値を取り直す。届いた一覧（seeded=true）で知っていることになる
+    if (msg && typeof msg.type === 'string' && msg.type.startsWith('rail-pref-') && msg.seeded !== false
+      && !state.sessionKnown) {
+      seedBackground();
+    }
     // どこかのタブで位置が変えられたら追従する（位置はセッション全体の既定。
     // 例外はサイト別 overrides で位置を固定しているページのみ）
     if (msg && msg.type === 'rail-pref-position' && typeof msg.position === 'string') {
@@ -1396,13 +1496,21 @@
   });
   // 一覧は表示中のタブにだけ届く（background の pushToWindow）。裏にある間に変わった分は、
   // 表示されたときに取り直す。表示中かどうかも併せて伝え、background の送り先を決めさせる
+  // 知っている設定（seedPrefs）も載せ、起き直した background に覚え直させる
   function requestSnapshot() {
     try {
-      chrome.runtime.sendMessage({ type: 'rail-init', visible: document.visibilityState === 'visible' }, (resp) => {
-        if (chrome.runtime.lastError || !resp) return;
-        accept(resp);
+      chrome.runtime.sendMessage({ type: 'rail-init', visible: document.visibilityState === 'visible',
+        prefs: seedPrefs() }, (resp) => {
+        try {
+          if (chrome.runtime.lastError || !resp) return;
+          accept(resp);
+        } finally {
+          state.seeding = false;
+        }
       });
-    } catch (_) { /* 拡張の更新で切り離された古いスクリプト */ }
+    } catch (_) {
+      state.seeding = false; /* 拡張の更新で切り離された古いスクリプト */
+    }
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') requestSnapshot();
