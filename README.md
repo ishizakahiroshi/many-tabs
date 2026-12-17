@@ -88,6 +88,18 @@ Chrome拡張機能（Manifest V3）。画面の辺にローカルで動くタブ
 - `search.html` / `search.js` / `search.css`: レールの検索欄（レールに iframe で入れる拡張のページ）
 - `icons/*.png`: ローカルアイコン
 - `tests/security-check.py`: 禁止API・宣言の静的チェック
+- `tests/*.test.cjs` / `tests/*.test.mjs`: `node:test` のテスト（レール・サイドパネル・service worker の復帰・secrets-scan・ストア用 ZIP のゲート）
+
+### テストの実行
+
+Node.js 24 で、リポジトリの直下から実行します（`npm install` は要りません）。push と pull request のたびに GitHub Actions でも同じコマンドが動きます。
+
+```sh
+python tests/security-check.py .
+node --test "tests/*.test.*"
+```
+
+`tests/package-webstore.test.cjs` は PowerShell 7（`pwsh`）が無いと skip されます。
 
 ファイルを更新後は `chrome://extensions` で「更新」ボタンを押し、さらに **開いているページを再読み込み**してください。ページ内のレール（content script）はページの読み込み時にだけ差し替わるため、更新前に開いていたページには古い表示が残ります（ブラウザの再起動でも構いません）。
 
