@@ -28,7 +28,7 @@ Chrome 拡張機能（Manifest V3）。画面の辺に外部通信を一切行�
 |---|---|
 | 本体 | バニラ JS / HTML / CSS（依存パッケージなし・ビルド工程なし） |
 | 基盤 | Chrome Extension Manifest V3（sidePanel / tabs / tabGroups / favicon / content_scripts / service worker） |
-| 検査 | `tests/security-check.py`（禁止 API・宣言の静的チェック）、doxguard（pre-commit） |
+| 検査 | `tests/security-check.py`（禁止 API・宣言の静的チェック）、`tests/*.test.*`（node:test）、doxguard（pre-commit） |
 
 ## ディレクトリ構成
 
@@ -40,10 +40,10 @@ rail-config.js       レール畳み表示の既定モード（background.js が
 sidepanel.html / sidepanel.js / styles.css   サイドパネルの画面・タブ操作
 search.html / search.js / search.css   レールの検索欄（rail.js が iframe で入れる拡張のページ）
 icons/               拡張機能アイコン（16/32/48/128）
-tests/               security-check.py（静的チェック）
+tests/               security-check.py（静的チェック）/ *.test.cjs・*.test.mjs（node:test）
 scripts/             secrets-scan.mjs / check-claude-md.mjs / install-hooks.*
 .githooks/           pre-commit（layer 2・doxguard opt-in）
-.github/workflows/   secrets-scan.yml（layer 3・CI バックストップ）/ security-check.yml（tests/security-check.py を CI で実行）
+.github/workflows/   secrets-scan.yml（layer 3・CI バックストップ）/ security-check.yml（tests/security-check.py を CI で実行）/ tests.yml（node --test を CI で実行）
 docs/local/          ローカル作業ノート（gitignore・Drive 同期領域への junction）
 docs/obsidian/       Obsidian 連携入口（gitignore・junction）
 ```
@@ -51,6 +51,7 @@ docs/obsidian/       Obsidian 連携入口（gitignore・junction）
 ## 主要コマンド
 
 - 静的チェック: `python tests/security-check.py .`
+- テスト: `node --test "tests/*.test.*"`
 - JS 構文確認: `node --check sidepanel.js` / `node --check background.js`
 - secrets-scan 手動実行: `node scripts/secrets-scan.mjs --staged --block`
 

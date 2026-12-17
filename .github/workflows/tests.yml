@@ -1,0 +1,46 @@
+name: tests
+
+# Runs the node:test suites in tests/ (rail, side panel, service worker restore,
+# secrets-scan gate, Web Store packaging gate) on every change.
+# The tests use only Node built-ins, so there is no package.json or install step.
+# package-webstore.test.cjs needs pwsh (preinstalled on GitHub-hosted runners) and
+# has a case that only runs on Windows, hence the two-OS matrix.
+# Local run: node --test "tests/*.test.*"
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'hotfix/**'
+      - 'release/**'
+  pull_request:
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  node-test:
+    name: node --test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # The pattern is quoted so that Node expands it, not the shell (same on bash and pwsh).
+      - name: Run node:test suites
+        run: node --test "tests/*.test.*"
