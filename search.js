@@ -35,7 +35,8 @@
 
   input.addEventListener('input', () => post({ type: 'input', q: input.value }));
   input.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
+    // 日本語入力の変換中の Esc は変換の取り消しなので、検索語を消さない
+    if (event.isComposing || event.key !== 'Escape') return;
     input.value = '';
     // 検索を解いて、フォーカスをページへ返す（返すのはレール側。iframe からは親を触れない）
     post({ type: 'input', q: '', escape: true });

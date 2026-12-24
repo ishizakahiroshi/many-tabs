@@ -509,6 +509,8 @@ document.getElementById('newTabButton').addEventListener('click', () => {
 });
 document.getElementById('refreshButton').addEventListener('click', () => action(loadTabs));
 document.addEventListener('keydown', (event) => {
+  // 日本語入力の変換中のキー（変換を取り消す Esc など）は、入力欄に任せる
+  if (event.isComposing) return;
   const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
   if (event.key === '/' && !editing && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault(); search.focus();
