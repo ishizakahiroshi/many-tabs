@@ -163,10 +163,12 @@ function sectionLabel(text, number) {
   return label;
 }
 function groupHeader(group, matchingCount, totalCount) {
-  const head = node('button', 'group-header' + (group.collapsed ? ' is-collapsed' : ''));
+  // 検索中は、畳んだグループでも一致したタブを出すので「開いている」と伝える
+  const collapsed = group.collapsed && !search.value.trim();
+  const head = node('button', 'group-header' + (collapsed ? ' is-collapsed' : ''));
   head.type = 'button';
   head.dataset.groupId = String(group.id);
-  head.setAttribute('aria-expanded', String(!group.collapsed));
+  head.setAttribute('aria-expanded', String(!collapsed));
   head.title = _t('groupToggleHint');
   head.append(node('span', 'chevron', '▾'));
   const color = node('span', 'group-color');
@@ -406,10 +408,31 @@ function render() {
     list.querySelector('.tab-row.is-active')?.scrollIntoView({ block: 'nearest' });
   }
 }
-function closeMenu() {
+// returnFocus: メニューの項目を選んだとき・Esc で閉じたときは、フォーカスを開いたボタンへ戻す
+// （項目と一緒に捨てられて、キーボードの位置を失わないように）
+function closeMenu(returnFocus = false) {
+  const opener = state.menuTabId;
   menu.hidden = true;
   menu.replaceChildren();
   state.menuTabId = null;
+  if (!returnFocus) return;
+  const button = opener === 'lang'
+    ? document.getElementById('langButton')
+    : Array.from(list.children).find(n => n.dataset.tabId === String(opener))?.querySelectorAll('button')[1];
+  button?.focus({ preventScroll: true });
+}
+// メニューの中を矢印・Home・End で移る。扱ったキーなら true
+function moveInMenu(key) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return false;
+  const items = Array.from(menu.querySelectorAll('button'));
+  if (!items.length) return false;
+  const at = items.indexOf(document.activeElement);
+  let to = 0; // Home
+  if (key === 'ArrowDown') to = (at + 1) % items.length;
+  if (key === 'ArrowUp') to = (Math.max(at, 0) - 1 + items.length) % items.length;
+  if (key === 'End') to = items.length - 1;
+  items[to].focus();
+  return true;
 }
 function openMenu(tab, anchor) {
   closeMenu();
@@ -419,7 +442,7 @@ function openMenu(tab, anchor) {
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.addEventListener('click', () => {
-      closeMenu();
+      closeMenu(true);
       action(async () => { await callback(); scheduleRender(); });
     });
     menu.append(b);
@@ -462,7 +485,7 @@ function openLangMenu(rect) {
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.addEventListener('click', () => {
-      closeMenu();
+      closeMenu(true);
       setLang(code);
     });
     menu.append(b);
@@ -490,10 +513,11 @@ document.addEventListener('keydown', (event) => {
   if (event.key === '/' && !editing && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault(); search.focus();
   }
+  if (!menu.hidden && moveInMenu(event.key)) { event.preventDefault(); return; }
   if (event.key !== 'Escape') return;
   if (!menu.hidden) {
     event.preventDefault();
-    closeMenu();
+    closeMenu(true);
     return;
   }
   const searchFocused = document.activeElement === search;
