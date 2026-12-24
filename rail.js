@@ -826,8 +826,11 @@
     const x = (event.clientX - dockOff.x + r.width / 2) / window.innerWidth;
     const y = (event.clientY - dockOff.y + r.height / 2) / window.innerHeight;
     // 上下の辺から引きずり出したら横帯のまま浮かせる（既に浮いていれば向きを維持）
-    const o = state.free ? state.free.o : (horizontal() ? 'h' : 'v');
-    setFree({ x: Math.max(0, Math.min(x, 1)), y: Math.max(0, Math.min(y, 1)), o });
+    const f = { x: Math.max(0, Math.min(x, 1)), y: Math.max(0, Math.min(y, 1)),
+      o: rowsHorizontal() ? 'h' : 'v' };
+    // 端ツマミで決めた長さは、動かしても保つ
+    if (state.free && typeof state.free.s === 'number') f.s = state.free.s;
+    setFree(f);
   }
   function dockEnd(event) {
     if (!event.isTrusted) return;
@@ -1143,6 +1146,7 @@
     // ▶ free: 辺から外して「好きなところに配置」できる状態にする。
     // 今いる場所のまま浮き出すので、あとは帯の ⇕ ツマミか展開中のグリップをドラッグして置く
     item(_t('placeAnywhere'), !!state.free, () => {
+      if (state.free) return; // もう浮いている。向きと長さをそのまま保つ
       const r = rail.getBoundingClientRect();
       setFree({
         x: (r.left + r.width / 2) / window.innerWidth,
