@@ -326,6 +326,8 @@
       .cap{background:rgba(246,248,252,.88);color:rgba(52,64,82,.95)}
       .cap:hover{background:rgba(226,232,242,.98)}
     }
+    /* ページの印刷・PDF 保存には出さない（全ページに重なり、ほかのタブの情報も紙に残るため） */
+    @media print{.rail,.menu,.zone,.tip{display:none !important}}
   `;
 
   const state = {
