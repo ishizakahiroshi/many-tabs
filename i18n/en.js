@@ -106,7 +106,7 @@ MANY_TABS_MSGS.en = {
     "message": "Close tab"
   },
   "tabCount": {
-    "message": "$COUNT$ tabs",
+    "message": "Tabs: $COUNT$",
     "placeholders": {
       "count": {
         "content": "$1"
