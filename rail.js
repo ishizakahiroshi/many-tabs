@@ -793,7 +793,10 @@
     const len = cur.b - cur.a;
     const half = len / 2;
     const center = Math.max(half, Math.min(pos, 1 - half));
-    setSpan(center - half, center + half);
+    // 端への吸着もここで済ませる（setSpan に任せると片側だけ動き、端を通るたびに帯が長くなる）
+    if (center - half < SPAN_SNAP) setSpan(0, len);
+    else if (center + half > 1 - SPAN_SNAP) setSpan(1 - len, 1);
+    else setSpan(center - half, center + half);
   }
   function setSpan(a, b) {
     if (a < SPAN_SNAP) a = 0;
