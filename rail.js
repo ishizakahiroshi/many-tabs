@@ -580,6 +580,10 @@
   function horizontal() {
     return state.position === 'top' || state.position === 'bottom';
   }
+  // 行が横に並んでいるか。浮いている間は付いていた辺ではなく、浮き帯の向きで決まる
+  function rowsHorizontal() {
+    return state.free ? state.free.o === 'h' : horizontal();
+  }
   // ▶ span: カーソルの「辺に沿った」座標（縦レールは Y、横帯は X）
   function axisPos(event) {
     return horizontal() ? event.clientX : event.clientY;
@@ -680,13 +684,16 @@
     return horizontal() ? 40 : OPEN_PX;
   }
   function rowAt(event) {
-    for (const r of list.children) {
-      const b = r.getBoundingClientRect();
-      if (horizontal()
+    const across = rowsHorizontal();
+    const hit = (n) => {
+      const b = n.getBoundingClientRect();
+      return across
         ? event.clientX >= b.left && event.clientX <= b.right
-        : event.clientY >= b.top && event.clientY <= b.bottom) return r;
-    }
-    return null;
+        : event.clientY >= b.top && event.clientY <= b.bottom;
+    };
+    // 一覧からはみ出してスクロールで隠れている行は、＋・歯車などの裏にあっても当てない
+    if (!hit(list)) return null;
+    return Array.from(list.children).find(hit) || null;
   }
   function hideTip() {
     tip.hidden = true;
@@ -1029,6 +1036,10 @@
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(dwellTimer);
     scheduleClose();
+    // 窓の外へ出ると mousemove が届かないので、重ねている間だけ出すものはここで消す
+    if (dockDragging || spanDrag || freeDrag) return;
+    hideTip();
+    rail.classList.remove('is-peek');
   });
 
   function closeMenu() {
@@ -1245,10 +1256,10 @@
       });
       if (state.renderDeferred) render();
     });
-    // 横帯（top/bottom）は畳み・展開どちらも横並びなので左右の半分で判定する
+    // 横帯（top/bottom・横向きの浮き配置）は畳み・展開どちらも横並びなので左右の半分で判定する
     const afterMid = (event) => {
       const b = r.getBoundingClientRect();
-      if (horizontal()) return event.clientX >= b.left + b.width / 2;
+      if (rowsHorizontal()) return event.clientX >= b.left + b.width / 2;
       return event.clientY >= b.top + b.height / 2;
     };
     // ドラッグ中は一覧の描き直しを待たせるので、この行の tab は古いことがある。
