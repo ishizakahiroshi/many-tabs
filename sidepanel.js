@@ -275,9 +275,16 @@ function tabRow(tab) {
     });
     setTimeout(flushDeferredRender, 0);
   });
-  row.addEventListener('dragover', (event) => {
+  // ドラッグ中は一覧の作り直しを待たせるので、この行の tab は古いことがある。
+  // 移動先は今の一覧から引き直し、閉じられていたら何もしない
+  const dropTarget = () => {
     const src = state.tabs.find(t => t.id === state.draggedTabId);
-    if (!src || src.id === tab.id || src.groupId !== tab.groupId || src.pinned !== tab.pinned) return;
+    const dst = state.tabs.find(t => t.id === tab.id);
+    if (!src || !dst || src.id === dst.id || src.groupId !== dst.groupId || src.pinned !== dst.pinned) return null;
+    return { src, dst };
+  };
+  row.addEventListener('dragover', (event) => {
+    if (!dropTarget()) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     const after = event.clientY >= row.getBoundingClientRect().top + row.offsetHeight / 2;
@@ -286,13 +293,14 @@ function tabRow(tab) {
   });
   row.addEventListener('dragleave', () => row.classList.remove('drop-before', 'drop-after'));
   row.addEventListener('drop', (event) => {
-    const src = state.tabs.find(t => t.id === state.draggedTabId);
+    const target = dropTarget();
     row.classList.remove('drop-before', 'drop-after');
-    if (!src || src.id === tab.id || src.groupId !== tab.groupId || src.pinned !== tab.pinned) return;
+    if (!target) return;
+    const { src, dst } = target;
     event.preventDefault();
     const after = event.clientY >= row.getBoundingClientRect().top + row.offsetHeight / 2;
     // chrome.tabs.moveのindexは移動後の位置を指定する。
-    const index = tab.index - (src.index < tab.index ? 1 : 0) + (after ? 1 : 0);
+    const index = dst.index - (src.index < dst.index ? 1 : 0) + (after ? 1 : 0);
     action(async () => {
       await chrome.tabs.move(src.id, { index });
       scheduleRender();
