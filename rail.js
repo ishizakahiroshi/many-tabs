@@ -417,11 +417,15 @@
   add.type = 'button';
   add.dataset.i18nTitle = 'newTab';
   add.title = _t('newTab');
+  add.dataset.i18nAriaLabel = 'newTab';
+  add.setAttribute('aria-label', _t('newTab'));
   add.addEventListener('click', () => send({ type: 'rail-new' }));
   const gear = el('button', 'gear', '⚙︎');
   gear.type = 'button';
   gear.dataset.i18nTitle = 'railSettings';
   gear.title = _t('railSettings');
+  gear.dataset.i18nAriaLabel = 'railSettings';
+  gear.setAttribute('aria-label', _t('railSettings'));
   gear.addEventListener('click', (event) => {
     event.stopPropagation();
     const b = gear.getBoundingClientRect();
@@ -432,6 +436,8 @@
   ori.type = 'button';
   ori.dataset.i18nTitle = 'oriTitle';
   ori.title = _t('oriTitle');
+  ori.dataset.i18nAriaLabel = 'oriTitle';
+  ori.setAttribute('aria-label', _t('oriTitle'));
   ori.addEventListener('click', (event) => {
     event.stopPropagation();
     if (!state.free) return;
@@ -1194,6 +1200,9 @@
     r.draggable = true;
     const main = el('button', 'main');
     main.type = 'button';
+    // 上下の畳み帯はタイトルを出さないので、どのタブのボタンかを読み上げ名で伝える
+    main.setAttribute('aria-label', _t('switchToTab', tab.title || _t('untitledTab')));
+    if (tab.active) main.setAttribute('aria-description', _t('currentTab'));
     const src = tab.hasFav ? faviconUrl(tab.url) : null;
     // _favicon はアイコンが無いページで Chrome が内部エラーを記録する。
     // favIconUrl の無いタブは要求せず、一度失敗した URL も再要求しない
@@ -1226,6 +1235,7 @@
     const more = el('button', 'more', '⋯');
     more.type = 'button';
     more.title = _t('actionsMenu');
+    more.setAttribute('aria-label', _t('tabMenuAria', tab.title || _t('tabWord')));
     more.addEventListener('click', (event) => {
       event.stopPropagation();
       const b = more.getBoundingClientRect();
@@ -1234,6 +1244,7 @@
     const close = el('button', 'close', '×');
     close.type = 'button';
     close.title = _t('closeTab');
+    close.setAttribute('aria-label', _t('closeTabAria', tab.title || _t('tabWord')));
     close.addEventListener('click', (event) => {
       event.stopPropagation();
       if (justOpened()) return;

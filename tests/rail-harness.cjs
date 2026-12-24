@@ -83,7 +83,8 @@ function syntheticTabs() {
 
 // snapshot: rail-init への返事の中身（既定値に上書きする分だけ渡す）
 // onInit: rail-init を受けたときの返事を差し替える（msg を受けて snapshot を返す）
-function loadRail({ autoExpand = false, snapshot: extra = {}, onInit } = {}) {
+// getMessage: chrome.i18n.getMessage の代わり（既定はキーをそのまま返す）
+function loadRail({ autoExpand = false, snapshot: extra = {}, onInit, getMessage = key => key } = {}) {
   const clock = { now: 1000 };
   const sent = [];
   const messageListeners = [];
@@ -100,7 +101,7 @@ function loadRail({ autoExpand = false, snapshot: extra = {}, onInit } = {}) {
     ...extra
   };
   const chrome = {
-    i18n: { getMessage: key => key, getUILanguage: () => 'en' },
+    i18n: { getMessage, getUILanguage: () => 'en' },
     runtime: {
       lastError: undefined,
       getURL: p => `chrome-extension://synthetic/${String(p).replace(/^\//, '')}`,
