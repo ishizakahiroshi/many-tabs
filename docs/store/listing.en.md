@@ -27,7 +27,7 @@ Many Tabs is a local-only tab manager that lets you see and control all your ope
 
 **Languages**
 
-Japanese and English. Follows your browser language by default; a language switcher is available in the rail settings menu and the side panel.
+Japanese and English. Follows your browser language by default (English for any other language); a language switcher is available in the rail settings menu and the side panel.
 
 **About permissions**
 
