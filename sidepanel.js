@@ -163,10 +163,12 @@ function sectionLabel(text, number) {
   return label;
 }
 function groupHeader(group, matchingCount, totalCount) {
-  const head = node('button', 'group-header' + (group.collapsed ? ' is-collapsed' : ''));
+  // 検索中は、畳んだグループでも一致したタブを出すので「開いている」と伝える
+  const collapsed = group.collapsed && !search.value.trim();
+  const head = node('button', 'group-header' + (collapsed ? ' is-collapsed' : ''));
   head.type = 'button';
   head.dataset.groupId = String(group.id);
-  head.setAttribute('aria-expanded', String(!group.collapsed));
+  head.setAttribute('aria-expanded', String(!collapsed));
   head.title = _t('groupToggleHint');
   head.append(node('span', 'chevron', '▾'));
   const color = node('span', 'group-color');
@@ -275,9 +277,16 @@ function tabRow(tab) {
     });
     setTimeout(flushDeferredRender, 0);
   });
-  row.addEventListener('dragover', (event) => {
+  // ドラッグ中は一覧の作り直しを待たせるので、この行の tab は古いことがある。
+  // 移動先は今の一覧から引き直し、閉じられていたら何もしない
+  const dropTarget = () => {
     const src = state.tabs.find(t => t.id === state.draggedTabId);
-    if (!src || src.id === tab.id || src.groupId !== tab.groupId || src.pinned !== tab.pinned) return;
+    const dst = state.tabs.find(t => t.id === tab.id);
+    if (!src || !dst || src.id === dst.id || src.groupId !== dst.groupId || src.pinned !== dst.pinned) return null;
+    return { src, dst };
+  };
+  row.addEventListener('dragover', (event) => {
+    if (!dropTarget()) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     const after = event.clientY >= row.getBoundingClientRect().top + row.offsetHeight / 2;
@@ -286,13 +295,14 @@ function tabRow(tab) {
   });
   row.addEventListener('dragleave', () => row.classList.remove('drop-before', 'drop-after'));
   row.addEventListener('drop', (event) => {
-    const src = state.tabs.find(t => t.id === state.draggedTabId);
+    const target = dropTarget();
     row.classList.remove('drop-before', 'drop-after');
-    if (!src || src.id === tab.id || src.groupId !== tab.groupId || src.pinned !== tab.pinned) return;
+    if (!target) return;
+    const { src, dst } = target;
     event.preventDefault();
     const after = event.clientY >= row.getBoundingClientRect().top + row.offsetHeight / 2;
     // chrome.tabs.moveのindexは移動後の位置を指定する。
-    const index = tab.index - (src.index < tab.index ? 1 : 0) + (after ? 1 : 0);
+    const index = dst.index - (src.index < dst.index ? 1 : 0) + (after ? 1 : 0);
     action(async () => {
       await chrome.tabs.move(src.id, { index });
       scheduleRender();
@@ -398,10 +408,31 @@ function render() {
     list.querySelector('.tab-row.is-active')?.scrollIntoView({ block: 'nearest' });
   }
 }
-function closeMenu() {
+// returnFocus: メニューの項目を選んだとき・Esc で閉じたときは、フォーカスを開いたボタンへ戻す
+// （項目と一緒に捨てられて、キーボードの位置を失わないように）
+function closeMenu(returnFocus = false) {
+  const opener = state.menuTabId;
   menu.hidden = true;
   menu.replaceChildren();
   state.menuTabId = null;
+  if (!returnFocus) return;
+  const button = opener === 'lang'
+    ? document.getElementById('langButton')
+    : Array.from(list.children).find(n => n.dataset.tabId === String(opener))?.querySelectorAll('button')[1];
+  button?.focus({ preventScroll: true });
+}
+// メニューの中を矢印・Home・End で移る。扱ったキーなら true
+function moveInMenu(key) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return false;
+  const items = Array.from(menu.querySelectorAll('button'));
+  if (!items.length) return false;
+  const at = items.indexOf(document.activeElement);
+  let to = 0; // Home
+  if (key === 'ArrowDown') to = (at + 1) % items.length;
+  if (key === 'ArrowUp') to = (Math.max(at, 0) - 1 + items.length) % items.length;
+  if (key === 'End') to = items.length - 1;
+  items[to].focus();
+  return true;
 }
 function openMenu(tab, anchor) {
   closeMenu();
@@ -411,7 +442,7 @@ function openMenu(tab, anchor) {
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.addEventListener('click', () => {
-      closeMenu();
+      closeMenu(true);
       action(async () => { await callback(); scheduleRender(); });
     });
     menu.append(b);
@@ -454,7 +485,7 @@ function openLangMenu(rect) {
     b.type = 'button';
     b.setAttribute('role', 'menuitem');
     b.addEventListener('click', () => {
-      closeMenu();
+      closeMenu(true);
       setLang(code);
     });
     menu.append(b);
@@ -478,14 +509,17 @@ document.getElementById('newTabButton').addEventListener('click', () => {
 });
 document.getElementById('refreshButton').addEventListener('click', () => action(loadTabs));
 document.addEventListener('keydown', (event) => {
+  // 日本語入力の変換中のキー（変換を取り消す Esc など）は、入力欄に任せる
+  if (event.isComposing) return;
   const editing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
   if (event.key === '/' && !editing && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault(); search.focus();
   }
+  if (!menu.hidden && moveInMenu(event.key)) { event.preventDefault(); return; }
   if (event.key !== 'Escape') return;
   if (!menu.hidden) {
     event.preventDefault();
-    closeMenu();
+    closeMenu(true);
     return;
   }
   const searchFocused = document.activeElement === search;

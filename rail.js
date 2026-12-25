@@ -326,6 +326,8 @@
       .cap{background:rgba(246,248,252,.88);color:rgba(52,64,82,.95)}
       .cap:hover{background:rgba(226,232,242,.98)}
     }
+    /* ページの印刷・PDF 保存には出さない（全ページに重なり、ほかのタブの情報も紙に残るため） */
+    @media print{.rail,.menu,.zone,.tip{display:none !important}}
   `;
 
   const state = {
@@ -415,11 +417,15 @@
   add.type = 'button';
   add.dataset.i18nTitle = 'newTab';
   add.title = _t('newTab');
+  add.dataset.i18nAriaLabel = 'newTab';
+  add.setAttribute('aria-label', _t('newTab'));
   add.addEventListener('click', () => send({ type: 'rail-new' }));
   const gear = el('button', 'gear', '⚙︎');
   gear.type = 'button';
   gear.dataset.i18nTitle = 'railSettings';
   gear.title = _t('railSettings');
+  gear.dataset.i18nAriaLabel = 'railSettings';
+  gear.setAttribute('aria-label', _t('railSettings'));
   gear.addEventListener('click', (event) => {
     event.stopPropagation();
     const b = gear.getBoundingClientRect();
@@ -430,6 +436,8 @@
   ori.type = 'button';
   ori.dataset.i18nTitle = 'oriTitle';
   ori.title = _t('oriTitle');
+  ori.dataset.i18nAriaLabel = 'oriTitle';
+  ori.setAttribute('aria-label', _t('oriTitle'));
   ori.addEventListener('click', (event) => {
     event.stopPropagation();
     if (!state.free) return;
@@ -580,6 +588,10 @@
   function horizontal() {
     return state.position === 'top' || state.position === 'bottom';
   }
+  // 行が横に並んでいるか。浮いている間は付いていた辺ではなく、浮き帯の向きで決まる
+  function rowsHorizontal() {
+    return state.free ? state.free.o === 'h' : horizontal();
+  }
   // ▶ span: カーソルの「辺に沿った」座標（縦レールは Y、横帯は X）
   function axisPos(event) {
     return horizontal() ? event.clientX : event.clientY;
@@ -680,13 +692,16 @@
     return horizontal() ? 40 : OPEN_PX;
   }
   function rowAt(event) {
-    for (const r of list.children) {
-      const b = r.getBoundingClientRect();
-      if (horizontal()
+    const across = rowsHorizontal();
+    const hit = (n) => {
+      const b = n.getBoundingClientRect();
+      return across
         ? event.clientX >= b.left && event.clientX <= b.right
-        : event.clientY >= b.top && event.clientY <= b.bottom) return r;
-    }
-    return null;
+        : event.clientY >= b.top && event.clientY <= b.bottom;
+    };
+    // 一覧からはみ出してスクロールで隠れている行は、＋・歯車などの裏にあっても当てない
+    if (!hit(list)) return null;
+    return Array.from(list.children).find(hit) || null;
   }
   function hideTip() {
     tip.hidden = true;
@@ -778,7 +793,10 @@
     const len = cur.b - cur.a;
     const half = len / 2;
     const center = Math.max(half, Math.min(pos, 1 - half));
-    setSpan(center - half, center + half);
+    // 端への吸着もここで済ませる（setSpan に任せると片側だけ動き、端を通るたびに帯が長くなる）
+    if (center - half < SPAN_SNAP) setSpan(0, len);
+    else if (center + half > 1 - SPAN_SNAP) setSpan(1 - len, 1);
+    else setSpan(center - half, center + half);
   }
   function setSpan(a, b) {
     if (a < SPAN_SNAP) a = 0;
@@ -819,8 +837,11 @@
     const x = (event.clientX - dockOff.x + r.width / 2) / window.innerWidth;
     const y = (event.clientY - dockOff.y + r.height / 2) / window.innerHeight;
     // 上下の辺から引きずり出したら横帯のまま浮かせる（既に浮いていれば向きを維持）
-    const o = state.free ? state.free.o : (horizontal() ? 'h' : 'v');
-    setFree({ x: Math.max(0, Math.min(x, 1)), y: Math.max(0, Math.min(y, 1)), o });
+    const f = { x: Math.max(0, Math.min(x, 1)), y: Math.max(0, Math.min(y, 1)),
+      o: rowsHorizontal() ? 'h' : 'v' };
+    // 端ツマミで決めた長さは、動かしても保つ
+    if (state.free && typeof state.free.s === 'number') f.s = state.free.s;
+    setFree(f);
   }
   function dockEnd(event) {
     if (!event.isTrusted) return;
@@ -1029,6 +1050,10 @@
   document.documentElement.addEventListener('mouseleave', () => {
     clearTimeout(dwellTimer);
     scheduleClose();
+    // 窓の外へ出ると mousemove が届かないので、重ねている間だけ出すものはここで消す
+    if (dockDragging || spanDrag || freeDrag) return;
+    hideTip();
+    rail.classList.remove('is-peek');
   });
 
   function closeMenu() {
@@ -1132,6 +1157,7 @@
     // ▶ free: 辺から外して「好きなところに配置」できる状態にする。
     // 今いる場所のまま浮き出すので、あとは帯の ⇕ ツマミか展開中のグリップをドラッグして置く
     item(_t('placeAnywhere'), !!state.free, () => {
+      if (state.free) return; // もう浮いている。向きと長さをそのまま保つ
       const r = rail.getBoundingClientRect();
       setFree({
         x: (r.left + r.width / 2) / window.innerWidth,
@@ -1177,6 +1203,9 @@
     r.draggable = true;
     const main = el('button', 'main');
     main.type = 'button';
+    // 上下の畳み帯はタイトルを出さないので、どのタブのボタンかを読み上げ名で伝える
+    main.setAttribute('aria-label', _t('switchToTab', tab.title || _t('untitledTab')));
+    if (tab.active) main.setAttribute('aria-description', _t('currentTab'));
     const src = tab.hasFav ? faviconUrl(tab.url) : null;
     // _favicon はアイコンが無いページで Chrome が内部エラーを記録する。
     // favIconUrl の無いタブは要求せず、一度失敗した URL も再要求しない
@@ -1209,6 +1238,7 @@
     const more = el('button', 'more', '⋯');
     more.type = 'button';
     more.title = _t('actionsMenu');
+    more.setAttribute('aria-label', _t('tabMenuAria', tab.title || _t('tabWord')));
     more.addEventListener('click', (event) => {
       event.stopPropagation();
       const b = more.getBoundingClientRect();
@@ -1217,6 +1247,7 @@
     const close = el('button', 'close', '×');
     close.type = 'button';
     close.title = _t('closeTab');
+    close.setAttribute('aria-label', _t('closeTabAria', tab.title || _t('tabWord')));
     close.addEventListener('click', (event) => {
       event.stopPropagation();
       if (justOpened()) return;
@@ -1245,10 +1276,10 @@
       });
       if (state.renderDeferred) render();
     });
-    // 横帯（top/bottom）は畳み・展開どちらも横並びなので左右の半分で判定する
+    // 横帯（top/bottom・横向きの浮き配置）は畳み・展開どちらも横並びなので左右の半分で判定する
     const afterMid = (event) => {
       const b = r.getBoundingClientRect();
-      if (horizontal()) return event.clientX >= b.left + b.width / 2;
+      if (rowsHorizontal()) return event.clientX >= b.left + b.width / 2;
       return event.clientY >= b.top + b.height / 2;
     };
     // ドラッグ中は一覧の描き直しを待たせるので、この行の tab は古いことがある。

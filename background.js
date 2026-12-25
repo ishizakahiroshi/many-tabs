@@ -59,6 +59,9 @@ let SESSION_LANG = null;
 let seeded = false;
 // seeded=false の間に、設定を知らないレールで変えられた共有の設定（覚え直しで上書きしない）
 const touchedBeforeSeed = new Set();
+// 覚え直しが済んだ（または問い合わせられなかった）合図。サイドパネルの言語の問い合わせはこれを待つ
+let settleSeed;
+const seedSettled = new Promise(resolve => { settleSeed = resolve; });
 
 // messages.json と同じ形のカタログから文言を引く（$name$ プレースホルダも同じ規則で置換）
 function catalogFor(lang) {
@@ -187,6 +190,7 @@ function markSeeded() {
   if (seeded) return;
   seeded = true;
   touchedBeforeSeed.clear();
+  settleSeed();
   pushToAllWindows();
 }
 function pushToAllWindows() {
@@ -203,7 +207,7 @@ function pushToAllWindows() {
 const SEED_ASK_TIMEOUT_MS = 1500;
 async function askTabsForSeed() {
   let tabs;
-  try { tabs = await chrome.tabs.query({}); } catch (_) { return; }
+  try { tabs = await chrome.tabs.query({}); } catch (_) { settleSeed(); return; }
   await Promise.all(tabs.map(t => {
     let timer;
     const timeout = new Promise(resolve => { timer = setTimeout(resolve, SEED_ASK_TIMEOUT_MS); });
@@ -253,7 +257,8 @@ chrome.tabGroups.onMoved.addListener(g => schedulePush(g.windowId));
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   // 言語の切替・問合せはサイドパネル（sender.tab が無い）からも来るので、win 判定より先に扱う
   if (msg && msg.type === 'lang-get') {
-    respond({ lang: SESSION_LANG, msgs: catalogFor(SESSION_LANG) });
+    // 起き直した直後に既定値（ブラウザの言語）を返すと、切り替えた言語とずれたままになる
+    seedSettled.then(() => respond({ lang: SESSION_LANG, msgs: catalogFor(SESSION_LANG) }));
     return true;
   }
   // 設定を知らないレール（known=false）とサイドパネルは、変えた項目だけを載せて来る。

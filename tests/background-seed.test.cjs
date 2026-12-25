@@ -17,7 +17,8 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 120));
 
 // tabs: chrome.tabs.query が返すタブ（合成）
 // reply: background → タブの sendMessage への返事（既定は返事なし = Promise が解決しない）
-function loadBackground({ tabs, reply = never } = {}) {
+// queryFails: chrome.tabs.query が失敗する
+function loadBackground({ tabs, reply = never, queryFails = false } = {}) {
   const listeners = [];
   const toTabs = [];
   const event = { addListener() {} };
@@ -27,7 +28,10 @@ function loadBackground({ tabs, reply = never } = {}) {
     sidePanel: { setPanelBehavior: () => Promise.resolve() },
     runtime: { onMessage: { addListener(fn) { listeners.push(fn); } } },
     tabs: {
-      query: async (q = {}) => allTabs.filter(t => q.windowId === undefined || t.windowId === q.windowId),
+      query: async (q = {}) => {
+        if (queryFails) throw new Error('synthetic failure');
+        return allTabs.filter(t => q.windowId === undefined || t.windowId === q.windowId);
+      },
       sendMessage: (tabId, msg) => { toTabs.push({ tabId, msg }); return reply(tabId, msg); }
     },
     tabGroups: { query: async () => [] }
@@ -48,7 +52,7 @@ function loadBackground({ tabs, reply = never } = {}) {
     for (const fn of listeners) fn(msg, sender, respond);
     setImmediate(() => { if (!replied) resolve(undefined); });
   });
-  return { ask, toTabs };
+  return { ask, toTabs, listeners };
 }
 
 const prefs = {
@@ -152,4 +156,20 @@ test('when no open tab knows the settings, the defaults become the session setti
   const snap = await ask({ type: 'rail-init', visible: true });
   assert.equal(snap.seeded, true);
   assert.equal(snap.position, 'right');
+});
+
+test('a side panel opened after a restart gets the language learned from the rails, not the default', async () => {
+  let answer;
+  const { listeners } = loadBackground({ reply: (tabId, msg) => (msg.type === 'rail-seed-request'
+    ? new Promise(resolve => { answer = () => resolve({ prefs }); }) : never()) });
+  await flush();
+  const got = new Promise((resolve) => { for (const fn of listeners) fn({ type: 'lang-get' }, {}, resolve); });
+  answer();
+  assert.equal((await got).lang, 'en');
+});
+
+test('the side panel gets an answer about the language even when the tabs cannot be listed', async () => {
+  const { listeners } = loadBackground({ queryFails: true });
+  const got = new Promise((resolve) => { for (const fn of listeners) fn({ type: 'lang-get' }, {}, resolve); });
+  assert.equal((await got).lang, null);
 });

@@ -41,7 +41,7 @@ sidepanel.html / sidepanel.js / styles.css   サイドパネルの画面・タ�
 search.html / search.js / search.css   レールの検索欄（rail.js が iframe で入れる拡張のページ）
 icons/               拡張機能アイコン（16/32/48/128）
 tests/               security-check.py（静的チェック）/ *.test.cjs・*.test.mjs（node:test）
-scripts/             secrets-scan.mjs / check-claude-md.mjs / install-hooks.*
+scripts/             secrets-scan.mjs / check-claude-md.mjs / install-hooks.* / validate-extension.ps1（出荷前の検査）/ package-webstore.ps1（ストア用 ZIP）
 .githooks/           pre-commit（layer 2・doxguard opt-in）
 .github/workflows/   secrets-scan.yml（layer 3・CI バックストップ）/ security-check.yml（tests/security-check.py を CI で実行）/ tests.yml（node --test を CI で実行）
 docs/local/          ローカル作業ノート（gitignore・Drive 同期領域への junction）
@@ -52,7 +52,7 @@ docs/obsidian/       Obsidian 連携入口（gitignore・junction）
 
 - 静的チェック: `python tests/security-check.py .`
 - テスト: `node --test "tests/*.test.*"`
-- JS 構文確認: `node --check sidepanel.js` / `node --check background.js`
+- まとめて検査（manifest・i18n の一致・JS 構文・静的チェック）: `pwsh scripts/validate-extension.ps1`
 - secrets-scan 手動実行: `node scripts/secrets-scan.mjs --staged --block`
 
 ## 設計原則の索引（本文は正本にある）
