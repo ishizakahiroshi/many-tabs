@@ -64,6 +64,7 @@ async function panel({ tabs, groups = [] }) {
   });
   document.activeElement = document.body;
   const event = { addListener() {} };
+  const events = {};
   const calls = []; // 拡張の API を呼んだ記録（[名前, ...引数]）
   const record = name => async (...args) => { calls.push([name, ...args]); };
   const chrome = {
@@ -74,7 +75,7 @@ async function panel({ tabs, groups = [] }) {
     tabGroups: { TAB_GROUP_ID_NONE: -1, query: async () => current.groups.map(g => ({ ...g })) }
   };
   for (const name of ['Created', 'Removed', 'Updated', 'Moved', 'Attached', 'Detached', 'Activated', 'Replaced']) {
-    chrome.tabs['on' + name] = event;
+    chrome.tabs['on' + name] = { addListener(fn) { events[name] = fn; } };
     chrome.tabGroups['on' + name] = event;
   }
   vm.runInNewContext(source, {
@@ -94,7 +95,7 @@ async function panel({ tabs, groups = [] }) {
     await settle();
   };
   const key = (name, extra = {}) => document.emit('keydown', { key: name, target: document.activeElement, preventDefault() {}, ...extra });
-  return { ids, document, list, row, buttons, rerender, reload, settle, key, calls };
+  return { ids, document, list, row, buttons, rerender, reload, settle, key, calls, events, api: chrome.tabs };
 }
 
 const tab = (id, index, extra = {}) => ({ id, index, title: `Synthetic ${id}`, url: '', groupId: -1, ...extra });

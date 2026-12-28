@@ -82,7 +82,7 @@ function syntheticTabs() {
 }
 
 // snapshot: rail-init への返事の中身（既定値に上書きする分だけ渡す）
-// onInit: rail-init を受けたときの返事を差し替える（msg を受けて snapshot を返す）
+// onInit: snapshot を返すか、第 2 引数のコールバックで後から返事をする
 // getMessage: chrome.i18n.getMessage の代わり（既定はキーをそのまま返す）
 function loadRail({ autoExpand = false, snapshot: extra = {}, onInit, getMessage = key => key } = {}) {
   const clock = { now: 1000 };
@@ -110,7 +110,7 @@ function loadRail({ autoExpand = false, snapshot: extra = {}, onInit, getMessage
       sendMessage(msg, cb) {
         sent.push(msg);
         if (msg && msg.type === 'rail-init' && typeof cb === 'function') {
-          const resp = onInit ? onInit(msg) : snapshot;
+          const resp = onInit ? onInit(msg, cb) : snapshot;
           if (resp) cb(resp);
         }
       }

@@ -47,3 +47,42 @@ test('focus outside the list is left alone', async () => {
   p.rerender();
   assert.equal(p.document.activeElement, p.ids.newTabButton);
 });
+
+test('a click cannot close a tab that moved out while the button was held', async () => {
+  const tabs = [tab(1, 0), tab(2, 1)];
+  const p = await panel({ tabs });
+  const close = p.buttons(2)[2];
+  p.document.emit('pointerdown', { target: close });
+  tabs.pop();
+  p.events.Detached(2, { oldWindowId: 1, oldPosition: 1 });
+  p.document.emit('pointerup');
+  close.emit('click', { stopPropagation() {} });
+  await p.settle();
+  assert.deepEqual(p.calls, []);
+});
+
+test('a late refresh cannot restore a closed tab after cancelling a drag', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabs = [tab(1, 0, { active: true }), tab(2, 1), tab(3, 2)];
+  const p = await panel({ tabs });
+  const old = Promise.withResolvers();
+  const query = p.api.query;
+  p.api.query = () => old.promise;
+  p.ids.refreshButton.emit('click');
+  await p.settle();
+  p.api.query = query;
+  const source = p.row(2);
+  source.emit('dragstart', { dataTransfer: { setData() {} } });
+  await p.reload([tab(3, 0, { pinned: true, active: true }), tab(2, 1)]);
+  assert.equal(p.row(2), source);
+  source.emit('dragend');
+  t.mock.timers.tick(0);
+  const selected = () => p.list.children.filter(n => n.className.includes('is-active')).map(n => n.dataset.tabId);
+  assert.deepEqual(selected(), ['3']);
+  old.resolve(tabs);
+  await p.settle();
+  assert.deepEqual(selected(), ['3']);
+  assert.equal(p.buttons(3)[0].attributes['aria-description'], 'currentTab');
+  assert.equal(p.row(1), undefined);
+  assert.deepEqual(p.calls, []);
+});

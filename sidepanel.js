@@ -135,6 +135,22 @@ function faviconUrl(url) {
     return icon.href;
   } catch { return null; }
 }
+let loadVersion = 0;
+let orderVersion = 0;
+function orderChanged() {
+  orderVersion++;
+  scheduleRender();
+}
+function forgetTab(id, windowId) {
+  if (windowId !== state.windowId) return;
+  // 描画を待っている間も、閉じたタブや別の窓へ移ったタブを古い行から操作させない
+  loadVersion++;
+  state.tabs = state.tabs.filter(t => t.id !== id);
+  orderChanged();
+}
+function tabAction(id, task) {
+  if (state.tabs.some(t => t.id === id)) action(task);
+}
 function scheduleRender() {
   if (state.renderPending) return;
   state.renderPending = true;
@@ -144,6 +160,7 @@ function scheduleRender() {
   }, 80);
 }
 async function loadTabs() {
+  const version = ++loadVersion;
   if (state.windowId === null) {
     const w = await chrome.windows.getCurrent();
     if (!Number.isInteger(w.id)) throw new Error(_t('windowNotFound'));
@@ -153,9 +170,19 @@ async function loadTabs() {
     chrome.tabs.query({ windowId: state.windowId }),
     chrome.tabGroups.query({ windowId: state.windowId })
   ]);
+  if (version !== loadVersion) return;
   state.tabs = tabs.sort((a, b) => a.index - b.index);
   state.groups = new Map(groups.map(g => [g.id, g]));
   render();
+}
+// ドロップの照合中に一覧が変わったら一度だけ取り直す。再度変われば古い位置へは動かさない
+async function tabsForDrop() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const version = orderVersion;
+    const tabs = await chrome.tabs.query({ windowId: state.windowId });
+    if (version === orderVersion) return tabs;
+  }
+  return [];
 }
 function sectionLabel(text, number) {
   const label = node('div', 'section-label');
@@ -225,7 +252,7 @@ function tabRow(tab) {
   textWrap.append(node('span', 'tab-title', tab.title || (tab.url ? _t('loading') : _t('newTab'))));
   textWrap.append(node('span', 'tab-domain', domainFromUrl(tab.url)));
   main.append(textWrap);
-  main.addEventListener('click', () => action(() => chrome.tabs.update(tab.id, { active: true })));
+  main.addEventListener('click', () => tabAction(tab.id, () => chrome.tabs.update(tab.id, { active: true })));
   row.append(main);
 
   const extra = node('div', 'tab-extra');
@@ -253,7 +280,7 @@ function tabRow(tab) {
   close.title = _t('closeTab');
   close.addEventListener('click', (event) => {
     event.stopPropagation();
-    action(() => chrome.tabs.remove(tab.id));
+    tabAction(tab.id, () => chrome.tabs.remove(tab.id));
   });
   extra.append(more, close);
   row.append(extra);
@@ -279,9 +306,9 @@ function tabRow(tab) {
   });
   // ドラッグ中は一覧の作り直しを待たせるので、この行の tab は古いことがある。
   // 移動先は今の一覧から引き直し、閉じられていたら何もしない
-  const dropTarget = () => {
-    const src = state.tabs.find(t => t.id === state.draggedTabId);
-    const dst = state.tabs.find(t => t.id === tab.id);
+  const dropTarget = (tabs = state.tabs, id = state.draggedTabId) => {
+    const src = tabs.find(t => t.id === id);
+    const dst = tabs.find(t => t.id === tab.id);
     if (!src || !dst || src.id === dst.id || src.groupId !== dst.groupId || src.pinned !== dst.pinned) return null;
     return { src, dst };
   };
@@ -295,15 +322,17 @@ function tabRow(tab) {
   });
   row.addEventListener('dragleave', () => row.classList.remove('drop-before', 'drop-after'));
   row.addEventListener('drop', (event) => {
-    const target = dropTarget();
+    const id = state.draggedTabId;
     row.classList.remove('drop-before', 'drop-after');
-    if (!target) return;
-    const { src, dst } = target;
+    if (!dropTarget()) return;
     event.preventDefault();
     const after = event.clientY >= row.getBoundingClientRect().top + row.offsetHeight / 2;
-    // chrome.tabs.moveのindexは移動後の位置を指定する。
-    const index = dst.index - (src.index < dst.index ? 1 : 0) + (after ? 1 : 0);
     action(async () => {
+      // イベントから一覧の更新までの間にも、位置や固定状態が変わりうる
+      const target = dropTarget(await tabsForDrop(), id);
+      if (!target || !dropTarget(state.tabs, id)) return;
+      const { src, dst } = target;
+      const index = dst.index - (src.index < dst.index ? 1 : 0) + (after ? 1 : 0);
       await chrome.tabs.move(src.id, { index });
       scheduleRender();
     });
@@ -443,7 +472,7 @@ function openMenu(tab, anchor) {
     b.setAttribute('role', 'menuitem');
     b.addEventListener('click', () => {
       closeMenu(true);
-      action(async () => { await callback(); scheduleRender(); });
+      tabAction(tab.id, async () => { await callback(); scheduleRender(); });
     });
     menu.append(b);
   }
@@ -536,18 +565,22 @@ document.addEventListener('pointerdown', () => { state.pointerHeldAt = Date.now(
 document.addEventListener('pointerup', releasePointer, true);
 document.addEventListener('pointercancel', releasePointer, true);
 window.addEventListener('blur', releasePointer);
-chrome.tabs.onCreated.addListener(scheduleRender);
-chrome.tabs.onRemoved.addListener((id, info) => { if (info.windowId === state.windowId) scheduleRender(); });
-chrome.tabs.onUpdated.addListener((id, changes, tab) => { if (tab.windowId === state.windowId) scheduleRender(); });
-chrome.tabs.onMoved.addListener((id, info) => { if (info.windowId === state.windowId) scheduleRender(); });
-chrome.tabs.onAttached.addListener((id, info) => { if (info.newWindowId === state.windowId) scheduleRender(); });
-chrome.tabs.onDetached.addListener((id, info) => { if (info.oldWindowId === state.windowId) scheduleRender(); });
+chrome.tabs.onCreated.addListener(tab => { if (tab.windowId === state.windowId) orderChanged(); });
+chrome.tabs.onRemoved.addListener((id, info) => forgetTab(id, info.windowId));
+chrome.tabs.onUpdated.addListener((id, changes, tab) => {
+  if (tab.windowId !== state.windowId) return;
+  if ('pinned' in changes || 'groupId' in changes) orderChanged();
+  else scheduleRender();
+});
+chrome.tabs.onMoved.addListener((id, info) => { if (info.windowId === state.windowId) orderChanged(); });
+chrome.tabs.onAttached.addListener((id, info) => { if (info.newWindowId === state.windowId) orderChanged(); });
+chrome.tabs.onDetached.addListener((id, info) => forgetTab(id, info.oldWindowId));
 chrome.tabs.onActivated.addListener((info) => { if (info.windowId === state.windowId) scheduleRender(); });
-chrome.tabs.onReplaced.addListener(scheduleRender);
+chrome.tabs.onReplaced.addListener(orderChanged);
 chrome.tabGroups.onCreated.addListener(scheduleRender);
 chrome.tabGroups.onUpdated.addListener(scheduleRender);
 chrome.tabGroups.onRemoved.addListener(scheduleRender);
-chrome.tabGroups.onMoved.addListener(scheduleRender);
+chrome.tabGroups.onMoved.addListener(group => { if (group.windowId === state.windowId) orderChanged(); });
 // レール側で切り替えられた言語へ追従する（'rail-pref' の lang 項目がそのまま届く）
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === 'rail-pref' && 'lang' in msg) {
