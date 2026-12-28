@@ -1308,7 +1308,7 @@
       const after = afterMid(event);
       // chrome.tabs.moveのindexは移動後の位置を指定する。
       const index = dst.index - (srcTab.index < dst.index ? 1 : 0) + (after ? 1 : 0);
-      send({ type: 'rail-move', tabId: srcTab.id, index });
+      send({ type: 'rail-move', tabId: srcTab.id, index, targetId: dst.id, after });
     });
     return r;
   }
@@ -1479,13 +1479,19 @@
     event.preventDefault();
     openModeMenu({ x: event.clientX, y: event.clientY });
   });
+  // 一覧の配信や次の取得をまたいだ古い rail-init の返事は使わない
+  let snapshotVersion = 0;
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // 起き直した background からの問い合わせ。知っている設定（seedPrefs）だけを返す
     if (msg && msg.type === 'rail-seed-request') {
       sendResponse({ prefs: seedPrefs() });
       return;
     }
-    if (msg && msg.type === 'rail-tabs' && Array.isArray(msg.tabs)) accept(msg);
+    if (msg && msg.type === 'rail-tabs' && Array.isArray(msg.tabs)) {
+      snapshotVersion++;
+      state.seeding = false;
+      accept(msg);
+    }
     // 配信は 1 項目だけなので、受けても知っていることにはしない（ほかの項目は既定値のままかもしれない）。
     // 覚えている background からの配信なら、全部の値を取り直す。届いた一覧（seeded=true）で知っていることになる
     if (msg && typeof msg.type === 'string' && msg.type.startsWith('rail-pref-') && msg.seeded !== false
@@ -1529,14 +1535,15 @@
   // 表示されたときに取り直す。表示中かどうかも併せて伝え、background の送り先を決めさせる
   // 知っている設定（seedPrefs）も載せ、起き直した background に覚え直させる
   function requestSnapshot() {
+    const version = ++snapshotVersion;
     try {
       chrome.runtime.sendMessage({ type: 'rail-init', visible: document.visibilityState === 'visible',
         prefs: seedPrefs() }, (resp) => {
         try {
-          if (chrome.runtime.lastError || !resp) return;
+          if (chrome.runtime.lastError || !resp || version !== snapshotVersion) return;
           accept(resp);
         } finally {
-          state.seeding = false;
+          if (version === snapshotVersion) state.seeding = false;
         }
       });
     } catch (_) {

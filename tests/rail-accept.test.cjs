@@ -45,3 +45,24 @@ test('a drop on a tab that was closed during the drag does nothing', () => {
   target.emit('drop', ev({ clientY: 10, dataTransfer: dataTransfer() }));
   assert.deepEqual(sent.filter(m => m.type === 'rail-move'), []);
 });
+
+for (const update of ['push', 'visibilitychange']) {
+  test(`a late rail-init response cannot undo a newer ${update}`, () => {
+    const replies = [];
+    const r = loadRail({ onInit: (_, reply) => { replies.push(reply); } });
+    const tabs = [{ ...tab(3, 0), pinned: true, active: true }, tab(1, 1)];
+    if (update === 'push') r.pushTabs(tabs);
+    else {
+      r.document.visibilityState = 'hidden';
+      r.document.emit('visibilitychange');
+      r.document.visibilityState = 'visible';
+      r.document.emit('visibilitychange');
+      replies[1]({ ...r.snapshot, tabs });
+    }
+    replies[0]({ ...r.snapshot, tabs: [tab(1, 0), { ...tab(2, 1), active: true }, tab(3, 2)] });
+    const rows = r.list.children.filter(n => n.dataset.tabId);
+    assert.deepEqual(rows.map(n => n.dataset.tabId), ['3', '1']);
+    assert.deepEqual(rows.map(n => n.classList.contains('is-active')), [true, false]);
+    assert.equal(r.rowOf(3).children[0].getAttribute('aria-description'), 'currentTab');
+  });
+}

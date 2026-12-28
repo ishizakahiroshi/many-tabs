@@ -20,6 +20,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 120));
 // queryFails: chrome.tabs.query が失敗する
 function loadBackground({ tabs, reply = never, queryFails = false } = {}) {
   const listeners = [];
+  const events = {};
   const toTabs = [];
   const event = { addListener() {} };
   const allTabs = tabs || [{ id: 21, index: 0, windowId: 5, title: 'Synthetic', url: '', active: true, groupId: -1 }];
@@ -37,7 +38,7 @@ function loadBackground({ tabs, reply = never, queryFails = false } = {}) {
     tabGroups: { query: async () => [] }
   };
   for (const name of ['Created', 'Removed', 'Updated', 'Moved', 'Attached', 'Detached', 'Activated', 'Replaced']) {
-    chrome.tabs['on' + name] = event;
+    chrome.tabs['on' + name] = { addListener(fn) { events[name] = fn; } };
     chrome.tabGroups['on' + name] = event;
   }
   const context = vm.createContext({ chrome, console, setTimeout, clearTimeout });
@@ -52,7 +53,7 @@ function loadBackground({ tabs, reply = never, queryFails = false } = {}) {
     for (const fn of listeners) fn(msg, sender, respond);
     setImmediate(() => { if (!replied) resolve(undefined); });
   });
-  return { ask, toTabs, listeners };
+  return { ask, toTabs, listeners, events, api: chrome.tabs };
 }
 
 const prefs = {
@@ -172,4 +173,84 @@ test('the side panel gets an answer about the language even when the tabs cannot
   const { listeners } = loadBackground({ queryFails: true });
   const got = new Promise((resolve) => { for (const fn of listeners) fn({ type: 'lang-get' }, {}, resolve); });
   assert.equal((await got).lang, null);
+});
+
+test('a rail drop before the next push uses the current window, indices and pin state', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { loadRail, ev } = require('./rail-harness.cjs');
+  const tabs = [1, 2, 3, 4, 5].map((id, index) => ({ id, index, windowId: 5, groupId: -1, pinned: false }));
+  const { api, ask, events } = loadBackground({ tabs });
+  const moves = [];
+  api.get = async id => tabs.find(t => t.id === id);
+  api.move = async (id, to) => moves.push([id, to.index]);
+  const rail = loadRail({ snapshot: { tabs: structuredClone(tabs) } });
+  rail.rowOf(2).emit('dragstart', ev({ dataTransfer: { setData() {} } }));
+  tabs.shift();
+  tabs.forEach((t, i) => { t.index = i; });
+  events.Removed(1, { windowId: 5 });
+  rail.rowOf(4).emit('drop', ev({ clientY: 10 }));
+  rail.rowOf(2).emit('dragend');
+  const move = rail.sent.find(m => m.type === 'rail-move');
+  await ask(move, 3);
+  assert.deepEqual(moves, [[2, 2]]);
+  const query = api.query;
+  api.query = async q => {
+    api.query = query;
+    const before = structuredClone(await query(q));
+    tabs[0].pinned = true;
+    events.Updated(2, { pinned: true }, tabs[0]);
+    return before;
+  };
+  await ask(move, 3);
+  tabs[0].pinned = false;
+  tabs[2].windowId = 6;
+  await ask(move, 3);
+  assert.deepEqual(moves, [[2, 2]]);
+});
+
+test('a late rail init or push cannot replace the list after a window transfer', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabs = [{ id: 21, index: 0, windowId: 5, active: true }, { id: 22, index: 1, windowId: 5 }];
+  const { api, events, listeners, toTabs } = loadBackground({ tabs });
+  const old = Promise.withResolvers();
+  const query = api.query;
+  api.query = () => old.promise;
+  events.Moved(21, { windowId: 5 });
+  t.mock.timers.tick(80);
+  listeners[0]({ type: 'rail-init', visible: true }, { tab: tabs[0] }, msg => {
+    if (msg) toTabs.push({ tabId: 21, msg });
+  });
+  api.query = query;
+  const before = structuredClone(tabs);
+  tabs[0].windowId = 6;
+  Object.assign(tabs[1], { active: true, index: 0 });
+  events.Detached(21, { oldWindowId: 5, oldPosition: 0 });
+  events.Attached(21, { newWindowId: 6, newPosition: 0 });
+  events.Activated({ windowId: 5, tabId: 22 });
+  t.mock.timers.tick(80);
+  await new Promise(resolve => setImmediate(resolve));
+  old.resolve(before);
+  await new Promise(resolve => setImmediate(resolve));
+  const pushes = toTabs.filter(m => m.msg.type === 'rail-tabs');
+  for (const id of [21, 22]) {
+    const received = pushes.filter(m => m.tabId === id);
+    assert.deepEqual(received.map(m => Array.from(m.msg.tabs, t => [t.id, t.active])), [[[id, true]]]);
+  }
+});
+
+test('a tab detached during a rail lookup is neither moved nor closed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabs = [{ id: 21, index: 0, windowId: 5 }, { id: 22, index: 1, windowId: 5 }];
+  const { api, ask, events } = loadBackground({ tabs });
+  const old = Promise.withResolvers();
+  const calls = [];
+  api.get = () => old.promise.then(list => list[0]);
+  api.query = () => old.promise;
+  api.move = api.remove = async id => calls.push(id);
+  const move = ask({ type: 'rail-move', tabId: 21, targetId: 22, after: true, index: 1 }, 22);
+  const close = ask({ type: 'rail-close', tabId: 21 }, 22);
+  events.Detached(21, { oldWindowId: 5, oldPosition: 0 });
+  old.resolve(tabs);
+  await Promise.all([move, close]);
+  assert.deepEqual(calls, []);
 });

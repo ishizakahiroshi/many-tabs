@@ -33,3 +33,46 @@ test('a drop on a tab that was closed during the drag does nothing', async () =>
   await p.settle();
   assert.deepEqual(p.calls, []);
 });
+
+test('a drop just after a close uses the new indices before the scheduled refresh', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabs = [1, 2, 3, 4, 5].map((id, i) => tab(id, i));
+  const p = await panel({ tabs });
+  p.row(2).emit('dragstart', event());
+  tabs.shift();
+  tabs.forEach((t, i) => { t.index = i; });
+  p.events.Removed(1, { windowId: 1 });
+  p.row(4).emit('drop', event());
+  p.row(2).emit('dragend');
+  await p.settle();
+  assert.deepEqual(p.calls.map(([name, id, to]) => [name, id, to.index]), [['move', 2, 2]]);
+});
+
+test('a drop on a newly pinned tab does not cross the pinned boundary', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabs = [tab(1, 0, { windowId: 1 }), tab(2, 1), tab(3, 2)];
+  const p = await panel({ tabs });
+  p.row(3).emit('dragstart', event());
+  tabs[0].pinned = true;
+  p.events.Updated(1, { pinned: true }, tabs[0]);
+  p.row(1).emit('drop', event());
+  p.row(3).emit('dragend');
+  await p.settle();
+  assert.deepEqual(p.calls, []);
+});
+
+test('a tab detached while checking the drop is not moved in its new window', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tabs = [tab(1, 0), tab(2, 1)];
+  const p = await panel({ tabs });
+  const old = Promise.withResolvers();
+  p.api.query = () => old.promise;
+  p.row(1).emit('dragstart', event());
+  p.row(2).emit('drop', event());
+  p.row(1).emit('dragend');
+  await p.settle();
+  p.events.Detached(1, { oldWindowId: 1, oldPosition: 0 });
+  old.resolve(tabs);
+  await p.settle();
+  assert.deepEqual(p.calls, []);
+});

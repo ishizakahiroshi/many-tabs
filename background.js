@@ -132,6 +132,33 @@ function broadcast(message) {
 
 const PUSH_DEBOUNCE_MS = 80;
 const pushTimers = new Map();
+// 一覧はその窓の更新で、個別の操作は対象がその窓から消えたときに古い応答を破棄する
+const pendingReads = new Set();
+async function readTabs(windowId, query, { tabId, targetId } = {}) {
+  const read = { windowId, tabId, targetId };
+  pendingReads.add(read);
+  try {
+    // 並べ替えの照合中に順番が変わったら一度だけ取り直す。再度変われば移動しない
+    for (let attempt = 0; attempt < 2; attempt++) {
+      read.retry = false;
+      const result = await query();
+      if (read.stale) return null;
+      if (!read.retry) return result;
+    }
+    return null;
+  } finally {
+    pendingReads.delete(read);
+  }
+}
+function tabsChanged(windowId, { removedId, orderChanged = true } = {}) {
+  for (const read of pendingReads) {
+    if (read.windowId !== windowId) continue;
+    if (read.tabId === undefined || (removedId !== undefined && [read.tabId, read.targetId].includes(removedId))) {
+      read.stale = true;
+    } else if (orderChanged && read.targetId !== undefined) read.retry = true;
+  }
+  schedulePush(windowId);
+}
 function schedulePush(windowId) {
   if (!Number.isInteger(windowId)) return;
   clearTimeout(pushTimers.get(windowId));
@@ -142,10 +169,12 @@ function schedulePush(windowId) {
 }
 
 async function snapshot(windowId) {
-  const [tabs, groups] = await Promise.all([
+  const result = await readTabs(windowId, () => Promise.all([
     chrome.tabs.query({ windowId }),
     chrome.tabGroups.query({ windowId }).catch(() => [])
-  ]);
+  ]));
+  if (!result) return null;
+  const [tabs, groups] = result;
   return {
     type: 'rail-tabs',
     seeded,
@@ -229,30 +258,34 @@ const visibleTabs = new Set();
 
 async function pushToWindow(windowId) {
   const base = await snapshot(windowId);
+  if (!base) return;
   const targets = base.tabs.filter(t => t.active || visibleTabs.has(t.id));
   await Promise.all(targets.map(t =>
     chrome.tabs.sendMessage(t.id, { ...base, tabPref: railPrefs.get(t.id) || null }).catch(() => {})
   ));
 }
 
-chrome.tabs.onCreated.addListener(tab => schedulePush(tab.windowId));
+chrome.tabs.onCreated.addListener(tab => tabsChanged(tab.windowId));
 chrome.tabs.onRemoved.addListener((id, info) => {
   railPrefs.delete(id);
   visibleTabs.delete(id);
-  schedulePush(info.windowId);
+  tabsChanged(info.windowId, { removedId: id });
 });
-chrome.tabs.onUpdated.addListener((id, info, tab) => schedulePush(tab.windowId));
-chrome.tabs.onMoved.addListener((id, info) => schedulePush(info.windowId));
-chrome.tabs.onAttached.addListener((id, info) => schedulePush(info.newWindowId));
-chrome.tabs.onDetached.addListener((id, info) => schedulePush(info.oldWindowId));
-chrome.tabs.onActivated.addListener(info => schedulePush(info.windowId));
+chrome.tabs.onUpdated.addListener((id, info, tab) => {
+  if ('pinned' in info || 'groupId' in info) tabsChanged(tab.windowId);
+  else schedulePush(tab.windowId);
+});
+chrome.tabs.onMoved.addListener((id, info) => tabsChanged(info.windowId));
+chrome.tabs.onAttached.addListener((id, info) => tabsChanged(info.newWindowId));
+chrome.tabs.onDetached.addListener((id, info) => tabsChanged(info.oldWindowId, { removedId: id }));
+chrome.tabs.onActivated.addListener(info => tabsChanged(info.windowId, { orderChanged: false }));
 chrome.tabs.onReplaced.addListener(id => {
-  chrome.tabs.get(id).then(tab => schedulePush(tab.windowId)).catch(() => {});
+  chrome.tabs.get(id).then(tab => tabsChanged(tab.windowId)).catch(() => {});
 });
 chrome.tabGroups.onCreated.addListener(g => schedulePush(g.windowId));
 chrome.tabGroups.onUpdated.addListener(g => schedulePush(g.windowId));
 chrome.tabGroups.onRemoved.addListener(g => schedulePush(g.windowId));
-chrome.tabGroups.onMoved.addListener(g => schedulePush(g.windowId));
+chrome.tabGroups.onMoved.addListener(g => tabsChanged(g.windowId));
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   // 言語の切替・問合せはサイドパネル（sender.tab が無い）からも来るので、win 判定より先に扱う
@@ -286,6 +319,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     else visibleTabs.delete(sender.tab.id);
     seedFrom(msg.prefs, sender.tab.id);
     snapshot(win).then(data => {
+      if (!data) return respond(null);
       data.tabPref = railPrefs.get(sender.tab.id) || null;
       respond(data);
     }).catch(() => respond(null));
@@ -334,8 +368,19 @@ async function action(msg, win) {
       return;
     }
     if (!Number.isInteger(msg.tabId)) return;
-    const target = await chrome.tabs.get(msg.tabId);
-    if (target.windowId !== win) return;
+    if (msg.type === 'rail-move' && Number.isInteger(msg.targetId)) {
+      // 配信を待たずにドロップされた場合も、同じ窓の最新の並びで移動先を決める
+      const tabs = await readTabs(win, () => chrome.tabs.query({ windowId: win }), msg);
+      if (!tabs) return;
+      const src = tabs.find(t => t.id === msg.tabId);
+      const dst = tabs.find(t => t.id === msg.targetId);
+      if (!src || !dst || src.id === dst.id || src.pinned !== dst.pinned || src.groupId !== dst.groupId) return;
+      const index = dst.index - (src.index < dst.index ? 1 : 0) + (msg.after ? 1 : 0);
+      await chrome.tabs.move(src.id, { index });
+      return;
+    }
+    const target = await readTabs(win, () => chrome.tabs.get(msg.tabId), msg);
+    if (target?.windowId !== win) return;
     if (msg.type === 'rail-activate') await chrome.tabs.update(msg.tabId, { active: true });
     else if (msg.type === 'rail-close') await chrome.tabs.remove(msg.tabId);
     else if (msg.type === 'rail-pin') await chrome.tabs.update(msg.tabId, { pinned: !!msg.pinned });
